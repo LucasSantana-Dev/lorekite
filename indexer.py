@@ -28,6 +28,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).parent))
 import subprocess
 from chunkers import chunk_file, detect_language
+from model_errors import EmbeddingPolicyError, explain_embedding_policy
 
 # Iter 1 lever (memory-first RAG plan): emit one extra high-signal "purpose" chunk per
 # memory/skills note from frontmatter (name + description + project/topic/type tags).
@@ -742,11 +743,17 @@ def main() -> int:
     ap.add_argument("--no-code", action="store_true", help="skip source code ingestion")
     args = ap.parse_args()
 
-    from sentence_transformers import SentenceTransformer
+    try:
+        with explain_embedding_policy():
+            from sentence_transformers import SentenceTransformer
 
-    check_orphans()
+        check_orphans()
 
-    model = SentenceTransformer(MODEL_NAME)
+        with explain_embedding_policy():
+            model = SentenceTransformer(MODEL_NAME)
+    except EmbeddingPolicyError as exc:
+        print(f"sqlrecall: {exc}", file=sys.stderr)
+        return 1
     conns: dict[Path, sqlite3.Connection] = {}
 
     def conn_for(db: Path) -> sqlite3.Connection:

@@ -57,6 +57,7 @@ py-modules = [
     "config",
     "diff_pack",
     "mcp_server",
+    "model_errors",
     "pack",
     "populate_symbols",
     "purge",

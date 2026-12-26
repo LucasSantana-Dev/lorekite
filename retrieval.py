@@ -15,6 +15,8 @@ from typing import Any
 import numpy as np
 from rank_bm25 import BM25Okapi
 
+from model_errors import explain_embedding_policy
+
 from config import DIM, MODEL_NAME, QLOG, ROOT, active_client, all_dbs, query_dbs
 from config import CURATED_REPOS as REPO_ROOTS
 
@@ -93,7 +95,8 @@ def _get_model():
     if _model is None:
         with _loader_lock:
             if _model is None:
-                _model = _build_model()
+                with explain_embedding_policy():
+                    _model = _build_model()
     return _model
 
 
