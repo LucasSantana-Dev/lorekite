@@ -15,6 +15,10 @@ from pair_inputs import ROOT, compare, dependency_versions, isolated_env, resolv
 REFERENCE = '9c5b02858c4e5dfb8cfea05a8197c07be453c216'
 MODEL = 'intfloat/multilingual-e5-small'
 REVISION = '614241f622f53c4eeff9890bdc4f31cfecc418b3'
+MODEL_FILES = [
+    'config.json', 'modules.json', 'model.safetensors', 'sentence_bert_config.json',
+    'special_tokens_map.json', 'tokenizer.json', 'tokenizer_config.json', '1_Pooling/config.json',
+]
 DATASET = 'eval/dataset-public.jsonl'
 HISTORY = 'eval/baseline-public-train.json'
 
@@ -102,13 +106,24 @@ def evaluate(repo, base, candidate, model, output):
     return int(bool(report['fixed']['regressions'] or report['moving']['regressions']))
 
 
+def model_snapshot(*, local_files_only=True):
+    # Request exactly the same files on cache fill and offline validation.
+    # Unfiltered reads require unrelated upstream evaluation data on newer hubs.
+    from huggingface_hub import snapshot_download
+    model = Path(snapshot_download(MODEL, revision=REVISION, allow_patterns=MODEL_FILES,
+                                   local_files_only=local_files_only)).resolve()
+    for name in MODEL_FILES:
+        if not (model / name).is_file():
+            raise FileNotFoundError(f'incomplete model snapshot: {name}')
+    return model
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--candidate', default='HEAD')
     ap.add_argument('--output', type=Path, required=True)
     args = ap.parse_args()
-    from huggingface_hub import snapshot_download
-    model = Path(snapshot_download(MODEL, revision=REVISION, local_files_only=True)).resolve()
+    model = model_snapshot()
     if digest(model / 'model.safetensors') != '1a55775f53449dac10a2bcbc312469fac40b96d53198c407081a831f81c98477':
         raise ValueError('unexpected embedding weights')
     return evaluate(ROOT, resolve_revision(ROOT, REFERENCE),

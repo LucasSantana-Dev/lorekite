@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 import contract
@@ -112,6 +113,26 @@ class Contract(unittest.TestCase):
         sha = self.commit('mutate corpus during index build')
         with self.assertRaisesRegex(ValueError, 'input files changed'):
             contract.evaluate(self.repo, self.base, sha, self.root / 'model', self.root / 'bad.json')
+
+    def test_model_cache_contract(self):
+        from huggingface_hub import snapshot_download
+        model = self.root / 'model'
+        with patch('huggingface_hub.snapshot_download', autospec=snapshot_download,
+                   return_value=str(model)) as download:
+            with self.assertRaises(FileNotFoundError):
+                contract.model_snapshot()
+            for name in contract.MODEL_FILES:
+                (model / name).parent.mkdir(exist_ok=True)
+                (model / name).write_bytes(b'test')
+            contract.model_snapshot(local_files_only=False)
+            warm = download.call_args.kwargs
+            contract.model_snapshot()
+            offline = download.call_args.kwargs
+            self.assertTrue(offline['local_files_only'])
+            self.assertFalse(warm['local_files_only'])
+            self.assertEqual(warm['allow_patterns'], offline['allow_patterns'])
+            self.assertIn('model.safetensors', offline['allow_patterns'])
+            self.assertNotIn('.eval_results/unused.yaml', offline['allow_patterns'])
 
     def test_boundary(self):
         self.assertEqual(contract.regressions({'hit@1': -0.05}), [])

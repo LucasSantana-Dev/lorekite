@@ -36,11 +36,8 @@ jobs:
         run: |
           cd eval
           ../venv/bin/python - <<'PYTHON'
-          from huggingface_hub import snapshot_download
-          from contract import MODEL, REVISION
-          snapshot_download(MODEL, revision=REVISION, allow_patterns=[
-              "*.json", "1_Pooling/config.json", "model.safetensors", "README.md"
-          ])
+          from contract import model_snapshot
+          model_snapshot(local_files_only=False)
           PYTHON
       - name: Paired retrieval gate (5pp on each matched corpus)
         env:
