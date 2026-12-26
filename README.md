@@ -176,7 +176,7 @@ OpenCode). `SQLRECALL_CAPTURE=off` disables capture;
 
 | kind | what |
 |------|------|
-| `repos` | source code (py/ts/js/sh, symbol-aware chunking), `docs/**`, README, CHANGELOG, `docs/specs/**`, roadmap, last 180d of commit messages |
+| `repos` | source code (py/ts/js/sh, symbol-aware chunking), `docs/**`, README, CHANGELOG, root `DECISIONS.md` (scope `adrs`), `docs/specs/**`, roadmap, last 180d of commit messages |
 | `sources` | arbitrary markdown globs, each under a free `type` label you filter on at query time |
 | `code_globs` | loose scripts outside any repo |
 

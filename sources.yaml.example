@@ -3,7 +3,7 @@
 # ~ and $VARS are expanded in every path.
 
 # Code repos: indexed for source code (py/ts/js/sh), docs/**/*.md, README.md,
-# CHANGELOG.md, docs/specs/**, docs/roadmap.md, and the last 180 days of git
+# CHANGELOG.md, root DECISIONS.md (adrs), docs/specs/**, docs/roadmap.md, and the last 180 days of git
 # commit messages. Auto-scoping at query time keys off these paths.
 repos:
   - ~/dev/my-main-project
