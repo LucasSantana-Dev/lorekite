@@ -100,13 +100,13 @@ class Contract(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'no search results'):
             contract.evaluate(self.repo, self.base, sha, self.root / 'model', self.root / 'empty.json')
         self.write('retrieval.py', ENGINE.replace(
-            '    return [dict', '    if len(rows) > 2: ranked = ranked[:1]\n    return [dict'))
-        sha = self.commit('truncate the result list on larger input')
+            '    return [dict', '    if len(rows) > 2: ranked = [ranked[0], ranked[2], ranked[1]]\n    return [dict'))
+        sha = self.commit('demote target on larger input')
         out = self.root / 'moving.json'
         self.assertEqual(contract.evaluate(self.repo, self.base, sha, self.root / 'model', out), 1)
         report = json.loads(out.read_text())
         self.assertEqual(report['fixed']['regressions'], [])
-        self.assertIn('hit@5', report['moving']['regressions'])
+        self.assertIn('mrr', report['moving']['regressions'])
 
     def test_input_mutation_fails_closed(self):
         self.write('indexer.py', INDEX + "\n(root / 'target.txt').write_text('changed')\n")
@@ -133,6 +133,84 @@ class Contract(unittest.TestCase):
             self.assertEqual(warm['allow_patterns'], offline['allow_patterns'])
             self.assertIn('model.safetensors', offline['allow_patterns'])
             self.assertNotIn('.eval_results/unused.yaml', offline['allow_patterns'])
+
+    def test_both_engines_missing_target(self):
+        self.write('retrieval.py', ENGINE)
+        (self.repo / 'target.txt').rename(self.repo / 'not-target.txt')
+        sha = self.commit('remove target but leave a suffix collision')
+        with self.assertRaisesRegex(ValueError, 'unindexed target'):
+            contract.evaluate(self.repo, self.base, sha, self.root / 'model', self.root / 'missing.json')
+
+    def test_wrong_scope_and_outside_top_five(self):
+        self.write('retrieval.py', ENGINE)
+        for i in range(4):
+            self.write(f'competitor{i}.txt', 'blue blue blue')
+        sha = self.commit('five stronger competitors')
+        out = self.root / 'outside.json'
+        self.assertEqual(contract.evaluate(self.repo, self.base, sha, self.root / 'model', out), 0)
+        r = json.loads(out.read_text())
+        result = r['results']['candidate_moving']
+        self.assertIsNone(result['per_case'][0]['hit_rank'])
+        next(c for c in result['chunks'] if c['path'] == 'target.txt')['scope'] = 'other'
+        with self.assertRaisesRegex(ValueError, 'unindexed target'):
+            contract.validate_result(json.loads((self.repo / contract.HISTORY).read_text()),
+                                     result, r['sources']['moving'])
+
+    def test_partial_answers(self):
+        dataset = self.repo / contract.DATASET
+        question = json.loads(dataset.read_text())
+        self.write(contract.DATASET, dataset.read_text() + '\n' + json.dumps(dict(question, query='red')))
+        history = json.loads((self.repo / contract.HISTORY).read_text())
+        history['per_case'].append(dict(history['per_case'][0], query='red'))
+        history['n'] = 2
+        self.write(contract.HISTORY, json.dumps(history))
+        self.write('eval/run.py', (ROOT / 'eval/run.py').read_text())
+        self.write('retrieval.py', ENGINE.replace('    return [dict',
+                   '    if query == "red": return []\n    return [dict'))
+        sha = self.commit('return no results for one of two queries')
+        with self.assertRaisesRegex(ValueError, 'no search results'):
+            contract.evaluate(self.repo, sha, sha, self.root / 'model', self.root / 'partial.json')
+
+    def test_shared_degradation(self):
+        # Same broken engine on both sides. Relative comparisons alone both pass.
+        self.write('eval/run.py', (ROOT / 'eval/run.py').read_text())
+        (self.repo / 'added.txt').unlink()
+        sha = self.commit('shared regression')
+        out = self.root / 'shared.json'
+        self.assertEqual(contract.evaluate(self.repo, sha, sha, self.root / 'model', out), 1)
+        r = json.loads(out.read_text())
+        for key in ('fixed', 'moving'):
+            self.assertFalse(r[key]['regressions'])
+        for key in ('base_floor', 'candidate_floor'):
+            self.assertIn('hit@1', r[key]['regressions'])
+
+    def test_artifacts(self):
+        out = self.root / 'contract-report.json'
+        rolling = self.root / 'rolling.json'
+        contract.evaluate(self.repo, self.base, self.extra, self.root / 'model', out, rolling)
+        def check():
+            return contract.verify(self.repo, self.base, self.extra, out, rolling)
+
+        check()
+        good = out.read_bytes()
+        for target in ('sources', 'chunks', 'scores', 'per_case', 'mrr'):
+            r = json.loads(good)
+            if target == 'sources':
+                r[target]['fixed'] = {}
+            elif target == 'mrr':
+                r['results']['base_fixed'][target] = 0
+            else:
+                r['results']['base_fixed'][target] = []
+            out.write_text(json.dumps(r))
+            with self.subTest(target=target), self.assertRaises(ValueError):
+                check()
+        out.write_bytes(good)
+        rolling.write_text('{}')
+        with self.assertRaisesRegex(ValueError, 'rolling'):
+            check()
+        rolling.unlink()
+        with self.assertRaises(FileNotFoundError):
+            check()
 
     def test_boundary(self):
         self.assertEqual(contract.regressions({'hit@1': -0.05}), [])

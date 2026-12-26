@@ -35,6 +35,11 @@ the PR and remains pinned across merges. Changing it requires separate review.
 | Reference archive | base_fixed | candidate_fixed | Fail for any loss over 5 percentage points |
 | Candidate archive | base_moving | candidate_moving | Same rule, checked independently |
 
+Both engines on the fixed archive must also stay within **5pp of the
+historical baseline on every metric**, even if they degrade equally. Hit@1
+therefore needs at least 35 of 42. The moving archive has no historical
+floor. Its paired check still blocks regressions.
+
 Each engine rebuilds its own index on exactly the same input files as its
 peer. This tests discovery, chunking and fast retrieval together. The four
 metrics are MRR and Hit@1/3/5, rounded to three decimals by the reference
@@ -65,7 +70,11 @@ venv/bin/python eval/contract.py --candidate HEAD --output eval/results/contract
 ```
 
 The runner requires a new output path. Missing snapshots, input changes,
-incomplete case sets and empty indexes fail. CI uploads `contract-report.json`
+incomplete rankings and empty indexes fail. Each question needs an indexed
+target in its scope (any declared alternative suffices). Missing the top five
+affects scoring only. CI requires both generated JSON files, rechecks the
+archives, traces, ranks, metrics and comparisons before upload, and fails if
+evidence validation or upload fails. CI uploads `contract-report.json`
 and a standalone `rolling.json` even on a measured regression. The report
 records both commits, sorted file hashes, model hashes, dependency versions,
 ordered chunk identities and text/vector hashes, per-case ranks and top-five

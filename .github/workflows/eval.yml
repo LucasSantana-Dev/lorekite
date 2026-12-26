@@ -39,38 +39,41 @@ jobs:
           from contract import model_snapshot
           model_snapshot(local_files_only=False)
           PYTHON
-      - name: Paired retrieval gate (5pp on each matched corpus)
+      - name: Retrieval gate (5pp paired and absolute fixed floors)
         env:
           HF_HUB_OFFLINE: '1'
           TRANSFORMERS_OFFLINE: '1'
-        run: venv/bin/python eval/contract.py --output eval/contract-report.json
-      - name: Publish matched scores and historical rolling diagnostic
-        if: always() && hashFiles('eval/contract-report.json') != ''
+        run: venv/bin/python eval/contract.py --output eval/contract-report.json --rolling eval/rolling.json
+      - name: Require complete matched and rolling evidence
+        id: evidence
+        if: always()
+        env:
+          HF_HUB_OFFLINE: '1'
         run: |
+          venv/bin/python eval/contract.py --verify --output eval/contract-report.json --rolling eval/rolling.json
           venv/bin/python - <<'PYTHON'
           import json, os
           from pathlib import Path
           r = json.loads(Path('eval/contract-report.json').read_text())
-          rolling = r['results']['candidate_moving']
-          Path('eval/rolling.json').write_text(json.dumps(
-              {k: v for k, v in rolling.items() if k not in ('chunks', 'scores')}, indent=2))
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
               print('### Retrieval on matched inputs', file=out)
               print('|Engine / corpus|n|Hit@1|Hit@3|Hit@5|MRR|', file=out)
               print('|---|---|---|---|---|---|', file=out)
               for name, row in r['results'].items():
                   print('', name, *(row[key] for key in ('n','hit@1','hit@3','hit@5','mrr')), '', sep='|', file=out)
-              for key in ('fixed', 'moving', 'corpus_delta', 'rolling'):
+              for key in ('fixed', 'moving', 'base_floor', 'candidate_floor', 'corpus_delta', 'rolling'):
                   label = {'rolling': 'historical diagnostic', 'corpus_delta': 'diagnostic'}.get(key, 'blocking')
                   print(f"\n**{key} ({label})** `{r[key]['delta']}` ", r[key].get('regressions', []), file=out)
           PYTHON
       - name: Upload eval result JSONs as artifact
-        if: always()
+        if: always() && steps.evidence.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: eval-results
-          path: eval/*.json
-          if-no-files-found: ignore
+          path: |
+            eval/contract-report.json
+            eval/rolling.json
+          if-no-files-found: error
           retention-days: 30
 
   test:
