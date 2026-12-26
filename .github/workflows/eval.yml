@@ -84,6 +84,8 @@ jobs:
         run: venv/bin/python capture_test.py
       - name: "Unit tests: client purge"
         run: sudo apt-get install -y age >/dev/null 2>&1 || true; venv/bin/python purge_test.py
+      - name: Paired eval runner (offline fixture)
+        run: venv/bin/python eval/test_paired.py
       - name: Eval harness self-checks
         env:
           HF_HUB_OFFLINE: ${{ steps.hfcache.outputs.cache-hit == 'true' && '1' || '0' }}

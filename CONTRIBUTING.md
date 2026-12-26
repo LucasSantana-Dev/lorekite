@@ -45,6 +45,33 @@ venv/bin/python eval/run.py --dataset eval/dataset-public.jsonl --label my-chang
 Never tune against the holdout set; `eval/holdout-policy.md` explains the
 discipline.
 
+### Diagnose a red eval without moving the baseline
+
+The standing gate indexes the changing source tree. For an indexer or retrieval
+change, run a paired diagnostic before deciding whether the engine or its
+corpus changed the result:
+
+```bash
+venv/bin/python eval/paired.py --base origin/main --candidate HEAD \
+  --output eval/results/paired.json
+venv/bin/python eval/test_paired.py
+```
+
+Both refs must already exist locally and be trusted committed code. The runner
+resolves their commit IDs once, freezes the baseline public training questions
+and evaluator, then compares the baseline and candidate engines over the same
+baseline Git archive. It also indexes the candidate archive with the candidate
+engine. The output includes separate engine and moving-corpus metric deltas,
+per-case rank changes, dataset hash, commit IDs and dependency versions. A
+cached embedding model is required (offline); pass `--model` an absolute model
+snapshot path to pin the exact weights. No local modifications, untracked
+files, Git history, private sources or holdout cases are indexed. Every run
+uses a temporary HOME and RAG database.
+
+This is an explanatory diagnostic, not a new gate or an exemption from
+`eval/check.sh`. Report both comparisons even if the corpus-only change is
+unfavorable. Do not change the baseline or threshold to make a red PR pass.
+
 ## Code style
 
 - Python >= 3.10, stdlib-first. New runtime dependencies need a strong
