@@ -216,6 +216,9 @@ def _load_uncached(key: tuple, db: Path, scope_types: list[str] | None, scope_re
     )
     if where:
         sql += " WHERE " + " AND ".join(where)
+    # Stable last resort for equal scores, including after an incremental
+    # delete/reinsert. SQLite row IDs depend on ingestion order.
+    sql += " ORDER BY path, start_line, end_line, source_type, symbol, text"
     cur = conn.execute(sql, params)
     rows = cur.fetchall()
     conn.close()
@@ -302,8 +305,11 @@ def search(
         bm_parts.append(layer_bm25.get_scores(q_tokens) if q_tokens else np.zeros(len(layer_meta)))
     cos = np.concatenate(emb_parts) @ qv
     bm_scores = np.concatenate(bm_parts)
-    cos_order = np.argsort(-cos)
-    cos_scores_for_ranking = _fuse(query, meta, cos, cos_order, bm_scores, top)
+    # Resolve exact ties with the other signal before truncating either list.
+    # lexsort is stable, so complete ties retain the canonical layer order.
+    hybrid = os.environ.get("RAG_HYBRID", "1").lower() in ("1", "on", "true")
+    cos_order = np.lexsort((-bm_scores, -cos)) if hybrid else np.argsort(-cos, kind="stable")
+    cos_scores_for_ranking = _fuse(query, meta, cos, cos_order, bm_scores, top, hybrid)
 
     rerank = _decide_rerank(rerank, scope_types, cos, cos_order)
 
@@ -360,16 +366,12 @@ def _fuse(
     cos_order: np.ndarray,
     bm_scores: np.ndarray,
     top: int,
+    hybrid: bool,
 ) -> dict[int, float]:
     """Fuse cosine and BM25 rankings (RRF) plus symbol/recency priors."""
-    bm_order = np.argsort(-bm_scores)
-
-    # Retrieval: hybrid BM25+cosine via Reciprocal Rank Fusion OR pure cosine
-    # Set RAG_HYBRID=1 to use hybrid (RRF); default is cosine-only
-    use_hybrid = os.environ.get("RAG_HYBRID", "1").lower() in ("1", "on", "true")
-
-    if use_hybrid:
-        # Reciprocal Rank Fusion — take top (top*8, min 40) from each to bound work.
+    if hybrid:
+        bm_order = np.lexsort((-cos, -bm_scores))
+        # Reciprocal Rank Fusion — take top (top*16, min 80) from each to bound work.
         fusion_window = min(len(meta), max(top * 16, 80))
         rrf: dict[int, float] = {}
         for rank, idx in enumerate(cos_order[:fusion_window]):
