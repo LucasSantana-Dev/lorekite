@@ -4,6 +4,10 @@
 **Corpus:** this repository itself — code + README indexed with `sources.yaml.example` semantics (~120 chunks).
 **Datasets:** `eval/dataset-public.jsonl` (42 cases, train) · `eval/holdout-public.jsonl` (10 cases, frozen, split by target file, never used for tuning, per `eval/holdout-policy.md`).
 
+These are historical results. The [CI contract](CONTRIBUTING.md#tests-and-the-eval-gate)
+compares engines on matched archives and reports drift from this historical
+reference separately. The local historical check below is unchanged.
+
 ## Reproduce
 
 ```bash
