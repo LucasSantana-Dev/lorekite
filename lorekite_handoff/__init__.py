@@ -167,6 +167,14 @@ class Store:
         with self._transaction() as (db, now):
             return self._observe(db, now, (*self.scope, _key(hid)))[1]
 
+    def read_open(self, hid):
+        """Return a scoped document without delivering or extending a claim."""
+        with self._transaction() as (db, now):
+            row, state, _ = self._observe(db, now, (*self.scope, _key(hid)))
+            if state == "OPEN":
+                return validate(row["payload"].encode("utf-8"))
+        raise Conflict("unavailable")
+
     def list_open(self):
         with self._transaction() as (db, now):
             rows = db.execute(
