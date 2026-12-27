@@ -259,4 +259,6 @@ os._exit(42)
 
 
 if __name__ == "__main__":
+    from handoff_cli_test import HandoffCLI
+
     unittest.main()

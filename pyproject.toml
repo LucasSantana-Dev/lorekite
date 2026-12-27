@@ -39,6 +39,7 @@ Repository = "https://github.com/LucasSantana-Dev/lorekite"
 Benchmark = "https://github.com/LucasSantana-Dev/lorekite/blob/main/BENCHMARK.md"
 
 [project.scripts]
+lorekite-handoff = "lorekite_handoff_cli:main"
 lorekite-build = "indexer:main"
 lorekite-query = "query:main"
 lorekite-mcp = "mcp_server:main"
@@ -65,6 +66,7 @@ packages = ["lorekite_handoff"]
 py-modules = [
     "indexer",
     "lorekite_memory",
+    "lorekite_handoff_cli",
     "sqlrecall_autohook",
     "capture",
     "chunkers",
