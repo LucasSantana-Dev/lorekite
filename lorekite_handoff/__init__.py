@@ -6,7 +6,7 @@ import re
 import secrets
 import sqlite3
 import time
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from datetime import datetime, timezone
 from importlib.resources import files
 from pathlib import Path
@@ -128,10 +128,9 @@ class Store:
         payload = json.dumps(doc, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
         expires = _utc(doc["expires_at"])
         with self._transaction() as (db, now):
-            old = db.execute("SELECT payload FROM handoff_v1 WHERE " + _WHERE, key).fetchone()
+            old = db.execute("SELECT * FROM handoff_v1 WHERE " + _WHERE, key).fetchone()
             if old:
-                if old["payload"] != payload:
-                    raise Conflict("immutable handoff id")
+                self._tick(db, now, key, old)
             elif not _utc(doc["created_at"]) <= now < expires:
                 raise ValueError("outside validity interval")
             else:
@@ -141,6 +140,9 @@ class Store:
                     VALUES (?,?,?,?,?,?,?,'OPEN')""",
                     (*key, payload, expires, now),
                 )
+        # Reject a conflicting replay only after committing the observed deadline.
+        if old and old["payload"] != payload:
+            raise Conflict("immutable handoff id")
         return doc["id"]
 
     def _observe(self, db, now, key):
@@ -148,6 +150,10 @@ class Store:
         row = db.execute("SELECT * FROM handoff_v1 WHERE " + _WHERE, key).fetchone()
         if not row:
             raise Conflict("unavailable")
+        return self._tick(db, now, key, row)
+
+    @staticmethod
+    def _tick(db, now, key, row):
         now = max(now, row["observed"])
         state = row["state"]
         if state != "CLOSED" and now >= row["expires"]:
@@ -165,17 +171,31 @@ class Store:
         with self._transaction() as (db, now):
             rows = db.execute(
                 """SELECT id FROM handoff_v1 WHERE layer=? AND project=?
-                AND workspace=? AND state IN ('OPEN','CLAIMED') ORDER BY id""",
+                AND workspace=? AND state IN ('OPEN','CLAIMED','ACKED') ORDER BY id""",
                 self.scope,
             ).fetchall()
             return [r["id"] for r in rows if self._observe(db, now, (*self.scope, r["id"]))[1] == "OPEN"]
 
+    def _operation_key(self, hid, actor, *fields, lease=300):
+        key = (*self.scope, _key(hid))
+        try:
+            _key(actor)
+            for field in fields:
+                _key(field)
+            if type(lease) is not int or not 1 <= lease <= 3600:
+                raise ValueError("invalid lease")
+        except ValueError:
+            # Observe only this bound scope. A malformed operation must neither
+            # roll back expiry nor reveal whether a matching item exists.
+            with suppress(Conflict):
+                self.status(hid)
+            raise
+        return key
+
     def claim(self, hid, *, actor, request, lease=300):
         """Persist actor and request before calling. Replay recovers an active delivery."""
-        if type(lease) is not int or not 1 <= lease <= 3600:
-            raise ValueError("invalid lease")
-        key = (*self.scope, _key(hid))
-        attempt = (*key, _key(actor), _key(request))
+        key = self._operation_key(hid, actor, request, lease=lease)
+        attempt = (*key, actor, request)
         with self._transaction() as (db, now):
             row, state, observed = self._observe(db, now, key)
             old = db.execute(
@@ -205,11 +225,11 @@ class Store:
         return {"token": token, "lease_until": deadline, "document": json.loads(row["payload"])}
 
     def _advance(self, hid, actor, token, target):
-        key = (*self.scope, _key(hid))
+        key = self._operation_key(hid, actor)
         with self._transaction() as (db, now):
             row, state, _ = self._observe(db, now, key)
             if (
-                row["actor"] == _key(actor)
+                row["actor"] == actor
                 and isinstance(token, str)
                 and token.isascii()
                 and row["token"]

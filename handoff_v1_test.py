@@ -43,8 +43,9 @@ class Handoff(unittest.TestCase):
         schema = json.loads((ROOT / "lorekite_handoff/handoff.v1.schema.json").read_bytes())
         Draft202012Validator.check_schema(schema)
         self.assertEqual(validate(RAW), DOC)
+        self.assertEqual(validate(RAW.ljust(16384)), DOC)
         for raw in (
-            RAW + b" " * 16384,
+            RAW.ljust(16385),
             b'{"x":1,"x":2}',
             b"[" * 2000 + b"]" * 2000,
             b"\xff",
@@ -167,9 +168,65 @@ os._exit(42)
         self.assertEqual(self.connect().status(ID), "EXPIRED")
         self.assertEqual(self.store.list_open(), [])
 
+    def test_expiry_survives_replay_and_refusal(self):
+        for expected, start in (("EXPIRED", END - 1), ("OPEN", START)):
+            for action in ("begin", "conflict", "invalid_actor", "bad_claim", "wrong_token"):
+                with self.subTest(expected=expected, action=action):
+                    layer = f"{expected}:{action}"
+                    queue = self.connect(layer)
+                    self.now = start
+                    queue.begin(RAW)
+                    first = queue.claim(ID, **CLAIM)
+                    self.now = first["lease_until"]
+                    if action == "begin":
+                        self.assertEqual(queue.begin(RAW), ID)
+                    elif action == "conflict":
+                        with self.assertRaises(Conflict):
+                            queue.begin(changed(objective="changed"))
+                    elif action == "invalid_actor":
+                        with self.assertRaises(ValueError):
+                            queue.ack(ID, actor="", token=first["token"])
+                    elif action == "bad_claim":
+                        with self.assertRaises(ValueError):
+                            queue.claim(ID, actor="codex", request="")
+                    else:
+                        with self.assertRaises(Conflict):
+                            queue.ack(ID, actor="codex", token="wrong")
+
+                    self.now = start
+                    reopened = self.connect(layer)
+                    with self.assertRaises(Conflict):
+                        reopened.claim(ID, **CLAIM)
+                    for advance in (reopened.ack, reopened.close):
+                        with self.assertRaises(Conflict):
+                            advance(ID, actor="codex", token=first["token"])
+                    self.assertEqual(reopened.status(ID), expected)
+
+    def test_listing_expires_acknowledged_document(self):
+        self.store.begin(RAW)
+        first = self.store.claim(ID, **CLAIM)
+        self.store.ack(ID, actor="codex", token=first["token"])
+        self.now = END
+        self.assertEqual(self.store.list_open(), [])
+        self.now = START
+        self.assertEqual(self.connect().status(ID), "EXPIRED")
+
+    def test_refusal_cannot_age_another_scope(self):
+        self.store.begin(RAW)
+        first = self.store.claim(ID, **CLAIM)
+        self.now = END
+        other = self.connect(layer="other")
+        with self.assertRaises(ValueError):
+            other.ack(ID, actor="", token=first["token"])
+        with self.assertRaises(ValueError):
+            self.store.begin(changed(scope={"project_id": "foreign", "workspace": "backend"}))
+        self.now = START
+        self.assertEqual(self.connect().claim(ID, **CLAIM), first)
+
     def test_race(self):
         self.store.begin(RAW)
-        barrier = Barrier(2)
+        actors = [f"worker{i}" for i in range(12)]
+        barrier = Barrier(len(actors))
 
         def worker(actor):
             store = self.connect()
@@ -179,8 +236,8 @@ os._exit(42)
             except Conflict:
                 return None
 
-        with ThreadPoolExecutor(2) as pool:
-            self.assertEqual(sum(map(bool, pool.map(worker, ("one", "two")))), 1)
+        with ThreadPoolExecutor(len(actors)) as pool:
+            self.assertEqual(sum(map(bool, pool.map(worker, actors))), 1)
         self.assertEqual(self.store.status(ID), "CLAIMED")
 
     def test_scope_and_legacy(self):
