@@ -219,9 +219,12 @@ def _literal(query: str) -> tuple[str, bool]:
 
 
 def _phrase_pattern(phrase: str, *, exact_only: bool = False) -> re.Pattern:
-    # A bare flag must skip --flag=value in automatically delivered context.
-    end = r"(?![\w.=-])" if exact_only else r"(?![\w.-])"
-    return re.compile(r"(?<![\w.-])" + re.escape(phrase) + end)
+    if exact_only:
+        # Promote only complete whitespace-delimited literals, optionally
+        # enclosed in matching quotes or inline-code marks. Attached punctuation
+        # may be part of a value. Leave ambiguous cases at the original prefix.
+        return re.compile(r"""(?<!\S)(['"`]?)""" + re.escape(phrase) + r"\1(?!\S)")
+    return re.compile(r"(?<![\w.-])" + re.escape(phrase) + r"(?![\w.-])")
 
 
 def snippet(text: str, query: str, limit: int, *, exact_only: bool = False) -> str:

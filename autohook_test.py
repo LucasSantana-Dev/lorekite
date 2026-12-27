@@ -110,6 +110,9 @@ def test_exact_delivery_distinguishes_assigned_options():
     flag = "examplectl verify --offline"
     pad = "reference " * 100
     for query, other in (
+        ("examplectl verify --allow=read", "examplectl verify --allow=read,write"),
+        ("examplectl verify --config=prod", "examplectl verify --config=prod/unsafe.yaml"),
+        ("examplectl verify --name=cafe", "examplectl verify --name=cafe\u0301"),
         (flag, flag + "=false"),
         (flag, flag + "-only"),
         (flag + "=no", flag + "=none"),
@@ -128,6 +131,21 @@ def test_exact_delivery_distinguishes_assigned_options():
     assert snippet(only_assignment, flag, 300, exact_only=True) == pad[:300]
     # Ordinary query and MCP snippets keep their existing matching behavior.
     assert "WRONG" in snippet(only_assignment, flag, 300)
+
+
+def test_exact_window_boundaries():
+    pad = "reference " * 100
+    query = "examplectl verify --allow=read"
+    for affix in (".", ",", "/", "\\", ":", "=", "-", "_", "+", "@", "\u0301", "\u200d", "'", '"', "`"):
+        for other in (affix + query, query + affix):
+            assert snippet(pad + other, query, 300, exact_only=True) == pad[:300]
+    for other in (f'X="{query}"', f'`{query}`,write', f'"{query}"suffix'):
+        assert snippet(pad + other, query, 300, exact_only=True) == pad[:300]
+    for full in (query + ",write", query + "/local", query + ":443", query + "\u0301",
+                 query + ".txt", query + "\\data", "examplectl verify --offline"):
+        for wrap in ("", "'", '"', "`"):
+            text = f"{pad}\t{wrap}{full}{wrap}\nCORRECT"
+            assert full in snippet(text, full, 300, exact_only=True)
 
 
 def test_recall_requires_a_verified_checkout():
