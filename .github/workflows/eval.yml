@@ -23,30 +23,57 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/huggingface
-          key: hf-models-multilingual-e5-small-v1
+          key: hf-models-multilingual-e5-small-614241f6-paired-v1
+          restore-keys: hf-models-multilingual-e5-small-v1
       - name: Create venv and install dependencies
         run: python3 -m venv venv && venv/bin/pip install -r requirements.txt
-      - name: Configure sources.yaml to index this repo (matches BENCHMARK.md's reproduce steps)
+      - name: Check paired controls before loading the model
         run: |
-          mkdir -p ~/.sqlrecall
-          printf 'repos:\n  - %s\n' "$(pwd)" > ~/.sqlrecall/sources.yaml
-      - name: Build index
+          venv/bin/python eval/test_pair_inputs.py
+          venv/bin/python eval/test_contract.py
+      - name: Populate the pinned public model cache on cold runners
+        if: steps.hfcache.outputs.cache-hit != 'true'
+        run: |
+          cd eval
+          ../venv/bin/python - <<'PYTHON'
+          from contract import model_snapshot
+          model_snapshot(local_files_only=False)
+          PYTHON
+      - name: Retrieval gate (5pp paired and absolute fixed floors)
         env:
-          HF_HUB_OFFLINE: ${{ steps.hfcache.outputs.cache-hit == 'true' && '1' || '0' }}
-          TRANSFORMERS_OFFLINE: ${{ steps.hfcache.outputs.cache-hit == 'true' && '1' || '0' }}
-        run: venv/bin/python indexer.py
-      - name: Run eval gate (±5pp tolerance vs baseline)
-        env:
-          HF_HUB_OFFLINE: ${{ steps.hfcache.outputs.cache-hit == 'true' && '1' || '0' }}
-          TRANSFORMERS_OFFLINE: ${{ steps.hfcache.outputs.cache-hit == 'true' && '1' || '0' }}
-        run: bash eval/check.sh
-      - name: Upload eval result JSONs as artifact
+          HF_HUB_OFFLINE: '1'
+          TRANSFORMERS_OFFLINE: '1'
+        run: venv/bin/python eval/contract.py --output eval/contract-report.json --rolling eval/rolling.json
+      - name: Require complete matched and rolling evidence
+        id: evidence
         if: always()
+        env:
+          HF_HUB_OFFLINE: '1'
+        run: |
+          venv/bin/python eval/contract.py --verify --output eval/contract-report.json --rolling eval/rolling.json
+          venv/bin/python - <<'PYTHON'
+          import json, os
+          from pathlib import Path
+          r = json.loads(Path('eval/contract-report.json').read_text())
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
+              print('### Retrieval on matched inputs', file=out)
+              print('|Engine / corpus|n|Hit@1|Hit@3|Hit@5|MRR|', file=out)
+              print('|---|---|---|---|---|---|', file=out)
+              for name, row in r['results'].items():
+                  print('', name, *(row[key] for key in ('n','hit@1','hit@3','hit@5','mrr')), '', sep='|', file=out)
+              for key in ('fixed', 'moving', 'base_floor', 'candidate_floor', 'corpus_delta', 'rolling'):
+                  label = {'rolling': 'historical diagnostic', 'corpus_delta': 'diagnostic'}.get(key, 'blocking')
+                  print(f"\n**{key} ({label})** `{r[key]['delta']}` ", r[key].get('regressions', []), file=out)
+          PYTHON
+      - name: Upload eval result JSONs as artifact
+        if: always() && steps.evidence.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: eval-results
-          path: eval/*.json
-          if-no-files-found: ignore
+          path: |
+            eval/contract-report.json
+            eval/rolling.json
+          if-no-files-found: error
           retention-days: 30
 
   test:
