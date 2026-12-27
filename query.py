@@ -18,6 +18,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+from model_errors import EmbeddingPolicyError
 from retrieval import search
 
 
@@ -61,14 +62,18 @@ def main() -> int:
         scope_repos = None
         cwd = None  # let cwd_repo() detect
 
-    results = search(
-        args.query,
-        top=args.top,
-        scope_types=scope_types,
-        scope_repos=scope_repos,
-        cwd=cwd,
-        rerank=rerank if rerank is not None else True,
-    )
+    try:
+        results = search(
+            args.query,
+            top=args.top,
+            scope_types=scope_types,
+            scope_repos=scope_repos,
+            cwd=cwd,
+            rerank=rerank if rerank is not None else True,
+        )
+    except EmbeddingPolicyError as exc:
+        print(f"sqlrecall: {exc}", file=sys.stderr)
+        return 1
 
     if not args.full:  # token-thrift: truncate per-hit text unless --full (C2 card retrieval)
         for r in results:

@@ -14,6 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 import retrieval
+from model_errors import EmbeddingPolicyError
 from retrieval import search
 
 
@@ -33,6 +34,8 @@ def _prewarm() -> None:
         if os.environ.get("RAG_CODE_RERANK", "off").lower() in ("on", "1", "true"):
             retrieval._get_reranker()
         print("prewarm complete", file=sys.stderr)
+    except EmbeddingPolicyError as e:
+        print(f"prewarm failed: {e}", file=sys.stderr)
     except Exception as e:  # noqa: BLE001
         print(f"prewarm failed (queries will cold-load instead): {e}", file=sys.stderr)
 
