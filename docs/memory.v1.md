@@ -88,3 +88,46 @@ mutation. Revalidate after edits.
 The parser has no automatic index or migration integration. Existing readers
 keep their current behavior. Run `python memory_v1_test.py` against the
 [synthetic examples](../tests/fixtures/memory-v1/).
+
+## Effective-time lookup
+
+Use a trusted caller to select a closed collection in one authorized client
+layer and scope. Pass the storage layer alongside each parsed record. Neither
+note content nor a tool argument grants access. Check source evidence before
+admitting a collection. The resolver checks references and never opens them.
+
+```python
+from lorekite_memory import resolve_at
+
+# old and new are the parsed examples above, both stored in the demo layer.
+hit = resolve_at([("demo", old), ("demo", new)], "atlas:packing-1",
+                 client="demo", scope="atlas", as_of="2026-03-01T00:00:00Z")
+assert hit["id"] == "atlas:packing-2"
+assert hit["sources"][0]["ref"] == "minutes/packing.md#second"
+```
+
+Supply an explicit UTC instant, including for current queries. Any member ID
+can locate the version effective at that instant. Only verified `supersedes`
+links connect versions. An edit or late recording does not change validity.
+This answers what applied then, using today's records. It cannot reconstruct
+what was known then. Treat the returned record as read-only. Retain the input
+records for history and cite the selected ID and sources.
+
+Unknown IDs in the authorized scope and times outside a chain return `None`.
+A mismatched layer or scope raises `MemoryErrorV1` before link traversal.
+The explicit layer `none` selects general records only. No wildcard is used.
+A malformed collection, cycle, fork or merge fails the entire lookup.
+The single-result API requires linear histories even when the underlying
+schema can express multiple predecessors. Work is linear in collection size.
+
+### Future index integration
+
+1. Opt in per source. Store the stable ID, scope, effective interval, evidence
+   and chunk references in the owning layer. Keep legacy reads unchanged and
+   test idempotent schema upgrades against copies of old fixture databases.
+2. Validate the complete affected partition and commit records, links and
+   chunks together on edits, moves and deletes. Check WAL cache invalidation.
+3. Derive authorization from the process. Resolve each authorized partition
+   independently before ranking and top-k selection. Include time in any
+   cached selection. Test historical citations, expired-only queries and
+   conflicts with identical IDs across clients before enabling search.

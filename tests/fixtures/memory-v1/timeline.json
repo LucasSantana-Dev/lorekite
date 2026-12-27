@@ -1,0 +1,8 @@
+[
+  ["atlas:packing-1", "2026-01-31T23:59:59Z", null],
+  ["atlas:packing-2", "2026-02-01T00:00:00Z", "minutes/packing.md#first"],
+  ["atlas:packing-1", "2026-02-28T23:59:59.999999Z", "minutes/packing.md#first"],
+  ["atlas:packing-1", "2026-03-01T00:00:00.0Z", "minutes/packing.md#second"],
+  ["atlas:packing-2", "2026-04-07T09:00:00Z", "minutes/packing.md#second"],
+  ["atlas:missing", "2026-04-07T09:00:00Z", null]
+]
