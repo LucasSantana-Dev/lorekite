@@ -15,6 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 import retrieval
 from model_errors import EmbeddingPolicyError
+from query import rerank_policy
 from retrieval import search
 
 
@@ -337,7 +338,8 @@ def main() -> int:
                         scope_types=scope_types,
                         scope_repos=scope_repos,
                         cwd=cwd,
-                        rerank=bool(args.get("rerank", True)),
+                        # No enable override in the tool schema. Honor legacy opt-outs.
+                        rerank=rerank_policy(scope_types, False if args.get("rerank") is False else None),
                     )
                 else:
                     _respond(msg_id, error={"code": -32601, "message": f"unknown tool: {tool}"})

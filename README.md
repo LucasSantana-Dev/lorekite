@@ -302,10 +302,17 @@ All optional — see `.env.example` for the full list. Highlights:
 | `RAG_HOME` | `~/.sqlrecall` | data dir (index, sources.yaml) |
 | `RAG_MODEL` / `RAG_DIM` | e5-small / 384 | embedding model |
 | `RAG_BM25_WEIGHT` | 1.5 | >1 favors lexical match |
-| `RAG_RERANK_AUTO` | on | rerank weak/ambiguous queries |
-| `RAG_CODE_RERANK` | off | bge-reranker-v2-m3 for code scopes (+4.9pp, ~2.2GB) |
+| `RAG_RERANK` | unset | CLI and MCP queries follow auto when unset. Set `on` to force eligible scopes or `off` to suppress auto |
+| `RAG_RERANK_AUTO` | on | rerank weak/ambiguous queries in eligible scopes |
+| `RAG_CODE_RERANK` | off | independently enable eligible scopes (benchmark with bge-reranker-v2-m3, +4.9pp, ~2.2GB) |
 | `RAG_QLOG` | off | local query telemetry (powers `report.py`) |
 | `RAG_CLIENT` | from cwd | active client layer; `none` = general only |
+
+Only searches restricted to `code`, `workstation-code`, or `standards` are
+eligible in the CLI and `rag_query`. Set both `RAG_RERANK=off` and
+`RAG_CODE_RERANK=off` to skip the reranker even on weak matches.
+The CLI can explicitly override the environment with `--rerank on` or
+`--rerank off` for eligible scopes. MCP callers cannot force it on.
 
 ### Client layers
 
