@@ -335,6 +335,70 @@ def test_repo_scope_adapters():
         os.chdir(TMP)
 
 
+def test_rerank_adapters():
+    import mcp_server
+    import query
+
+    indexer.index_files(conn_for, MODEL, [
+        (kind, note(NOTES / f"policy-{kind}.md", "synthetic ranking fixture"))
+        for kind in ("code", "standards", "memory")
+    ], [])
+    retrieval._cache.clear()
+
+    def cli(scope, *flags):
+        argv = ["query", "unmatched", "--scope", scope, "--top", "20", *flags]
+        with patch.object(sys, "argv", argv), patch.object(sys, "stdout", io.StringIO()) as out:
+            assert query.main() == 0 and "policy-" in out.getvalue(), out.getvalue()
+
+    def mcp(scope, **options):
+        args = {"query": "unmatched", "scope_types": scope, "top": 20, **options}
+        call = {"id": 1, "method": "tools/call", "params": {"name": "rag_query", "arguments": args}}
+        with patch.object(mcp_server, "_prewarm", lambda: None), \
+                patch.object(sys, "stdin", io.StringIO(json.dumps(call))), \
+                patch.object(sys, "stdout", io.StringIO()) as out:
+            mcp_server.main()
+            assert "policy-" in json.loads(out.getvalue())["result"]["content"][0]["text"]
+
+    with patch.dict(os.environ, RAG_RERANK="off", RAG_CODE_RERANK="off"), \
+            patch.object(retrieval, "RAG_CODE_RERANK", False), \
+            patch.object(retrieval, "RERANK_AUTO", True), \
+            patch.object(retrieval, "_get_reranker") as load:
+        load.return_value.predict.side_effect = lambda pairs, **kw: [1.0] * len(pairs)
+        mcp_server._prewarm()
+        for _ in range(2):
+            mcp(["code"])
+        load.assert_not_called()
+        mcp(["code"], rerank=True)  # undeclared MCP field cannot enable a model
+        cli("code")
+        load.assert_not_called()
+        cli("code", "--rerank", "on")
+        load.assert_called_once()
+        load.reset_mock()
+        with patch.object(retrieval, "RAG_CODE_RERANK", True):
+            mcp(["code"])
+            cli("standards")
+            assert load.call_count == 2
+            load.reset_mock()
+            mcp(["code"], rerank=False)
+            cli("code", "--fast")
+            cli("code", "--rerank", "off")
+            for scope in ([], ["memory"], ["memory", "code"]):
+                mcp(scope)
+                cli(",".join(scope), "--rerank", "on")
+            load.assert_not_called()
+        del os.environ["RAG_RERANK"]
+        mcp(["code"])  # weak match, automatic policy enabled
+        cli("code")
+        assert load.call_count == 2
+        load.reset_mock()
+        with patch.dict(os.environ, RAG_RERANK="on"):
+            mcp(["memory"])
+            cli("memory")
+            load.assert_not_called()
+            mcp(["standards"])
+            load.assert_called_once()
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     order = ["test_routing", "test_unknown_client_is_skipped_not_general", "test_no_active_client_reads_general_only",
@@ -343,7 +407,7 @@ if __name__ == "__main__":
              "test_sessions_route_by_recorded_cwd", "test_slug_cannot_escape_root",
              "test_frontmatter_variants_fail_closed", "test_roots_and_db_validation",
              "test_case_insensitive_roots", "test_symlinked_glob_layer_move", "test_orphan_client_index_detected",
-             "test_markdown_globs_with_directory_prefixes", "test_repo_scope_adapters"]
+             "test_markdown_globs_with_directory_prefixes", "test_repo_scope_adapters", "test_rerank_adapters"]
     try:
         for name in order:
             globals()[name]()

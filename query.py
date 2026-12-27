@@ -14,12 +14,27 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+import retrieval
 from model_errors import EmbeddingPolicyError
 from retrieval import search
+
+
+def rerank_policy(scope_types: list[str] | None, override: bool | None = None) -> bool | None:
+    """Only delegate proven code/standards scopes to retrieval's automatic policy."""
+    if not scope_types or any(t not in ("code", "workstation-code", "standards") for t in scope_types):
+        return False  # unrestricted and mixed searches can include memory
+    if override is not None:
+        return override
+    # Explicit off suppresses the weak-query auto trigger. Selective code
+    # opt-in remains independent, as in retrieval._decide_rerank.
+    if not retrieval.RAG_CODE_RERANK and os.getenv("RAG_RERANK", "").lower() in ("off", "0", "false"):
+        return False
+    return None
 
 
 def main() -> int:
@@ -41,7 +56,7 @@ def main() -> int:
         "--rerank",
         choices=["on", "off", "auto"],
         default="auto",
-        help="cross-encoder reranker (auto = on unless --fast)",
+        help="cross-encoder reranker (code/standards only, auto follows environment)",
     )
     ap.add_argument("--fast", action="store_true", help="disable reranker for speed")
     args = ap.parse_args()
@@ -69,7 +84,7 @@ def main() -> int:
             scope_types=scope_types,
             scope_repos=scope_repos,
             cwd=cwd,
-            rerank=rerank if rerank is not None else True,
+            rerank=rerank_policy(scope_types, rerank),
         )
     except EmbeddingPolicyError as exc:
         print(f"LoreKite: {exc}", file=sys.stderr)
