@@ -103,6 +103,8 @@ jobs:
         run: venv/bin/python layers_test.py
       - name: "Unit tests: cross-platform agent hooks"
         run: venv/bin/python autohook_test.py
+      - name: "Unit tests: repository decisions"
+        run: venv/bin/python decisions_test.py
       - name: "Unit tests: auto memory alignment"
         run: venv/bin/python memory_test.py
       - name: "Unit tests: MCP handshake"

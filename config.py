@@ -56,7 +56,7 @@ _STARTER_SOURCES_YAML = """\
 # Fill in what to index, then rerun. ~ and $VARS are expanded in every path.
 
 # Code repos: indexed for source code (py/ts/js/sh), docs/**/*.md, README.md,
-# CHANGELOG.md, docs/specs/**, docs/roadmap.md, and the last 180 days of git
+# CHANGELOG.md, root DECISIONS.md (adrs), docs/specs/**, docs/roadmap.md, and the last 180 days of git
 # commit messages.
 repos: []
 # repos:
@@ -117,7 +117,7 @@ def _load_sources_file() -> dict:
 
 _raw = _load_sources_file()
 
-# Code repos: indexed for code files, docs/**/*.md, README, CHANGELOG, specs,
+# Code repos: indexed for code files, docs/**/*.md, README, CHANGELOG, DECISIONS.md, specs,
 # roadmap, and recent git commits.
 CURATED_REPOS: list[Path] = [Path(_expand(p)) for p in _raw.get("repos", [])]
 

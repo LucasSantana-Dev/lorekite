@@ -119,16 +119,20 @@ for repo in CURATED_REPOS:
     if not repo.is_dir():
         continue
     SOURCES.append(("changelog", str(repo / "CHANGELOG.md")))
+    decisions = repo / "DECISIONS.md"
+    if not decisions.is_symlink():
+        SOURCES.append(("adrs", str(decisions)))
+    # Keep the /**/ delimiter used by iter_md_sources on Windows too.
     # spec MUST precede repo-docs: docs/**/*.md subsumes docs/specs/**, and the
     # seen_real dedup assigns first-match-wins. With repo-docs first, zero
     # spec-typed chunks exist and scope-filtered retrieval (eval + recall
     # --scope spec) misses everything (hit@5 spec 1.0 -> 0.0, found 2026-07-23).
-    SOURCES.append(("spec", str(repo / "docs/specs/**/*.md")))
+    SOURCES.append(("spec", (repo / "docs/specs/**/*.md").as_posix()))
     # roadmap MUST also precede repo-docs, same subsumption: docs/**/*.md
     # matches docs/roadmap.md, so a later roadmap entry gets zero typed chunks
     # (found 2026-07-29: roadmap scope hit@5 1.0 -> 0.0).
     SOURCES.append(("roadmap", str(repo / "docs/roadmap.md")))
-    SOURCES.append(("repo-docs", str(repo / "docs/**/*.md")))
+    SOURCES.append(("repo-docs", (repo / "docs/**/*.md").as_posix()))
     SOURCES.append(("repo-readme", str(repo / "README.md")))
     SOURCES.append(("serena", str(repo / ".serena/memories/*.md")))
 for glob in WORKSTATION_CODE_GLOBS:
@@ -337,6 +341,8 @@ def note_time(path: Path, text: str) -> float:
 
 
 def classify_type(path: Path) -> str:
+    if path.name == "DECISIONS.md" and any(path.parent == repo.resolve() for repo in CURATED_REPOS):
+        return "adrs"
     s = path.as_posix()
     if "/memory/" in s:
         return "memory"
