@@ -24,6 +24,14 @@ SQLite file in `$RAG_HOME/handoff-v1/` keyed by client (none for general)
 and SHA-256 of the canonical root path. Moving a checkout changes the queue.
 Manage retention separately, including when removing a client.
 
+To exchange work with the [CLI](cli.md) locally, use that same absolute
+database path as `--db`, the client slug (or `none`) as `--layer`, the checkout
+basename as `--project` and the server workspace as `--workspace`. The filename
+is `<layer>-<digest>.sqlite`, with hex digest computed from
+`hashlib.sha256(os.fsencode(root)).hexdigest()` for the resolved Git root.
+A trusted launcher supplies these values. CLI emit → MCP claim and MCP begin
+→ CLI claim both use the original queue without export/import.
+
 ### Storage boundary
 
 The structured MCP adapter currently requires POSIX ownership and mode checks.

@@ -6,6 +6,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
@@ -154,6 +155,28 @@ def test_servers(tmp):
     assert all("error" in r for r in run(close, call("ack", id=hid, token="sensitive")))
     assert [result(r)["state"] for r in run(ack, ack, close, close)] == ["ACKED"] * 2 + ["CLOSED"] * 2
     assert "error" in run(claim)[0]
+
+    # Local CLI and MCP share the very same scoped file. Receipts stay in pipes.
+    def cli(*args, payload=None):
+        cmd = [sys.executable, str(HERE / "lorekite_handoff_cli.py"), "--db", str(db),
+               "--layer", "demo", "--project", "orders", "--workspace", "backend", *args]
+        proc = subprocess.run(cmd, input=json.dumps(payload), cwd=tmp, text=True,
+                              capture_output=True, check=True, timeout=30)
+        assert not proc.stderr
+        return json.loads(proc.stdout)
+
+    doc["id"] = hid = str(uuid.uuid4())
+    assert cli("emit", payload=doc)["id"] == hid
+    receipt = result(run(call("claim", id=hid, request="from-cli"))[0])
+    assert receipt["document"] == doc
+    for action, expected in (("ack", "ACKED"), ("close", "CLOSED")):
+        assert result(run(call(action, id=hid, token=receipt["token"]))[0])["state"] == expected
+    doc["id"] = hid = str(uuid.uuid4())
+    assert result(run(call("begin", document=json.dumps(doc)))[0])["id"] == hid
+    receipt = cli("claim", hid, "--actor", "local", "--request", "from-mcp")
+    assert receipt["document"] == doc
+    for action, expected in (("ack", "ACKED"), ("close", "CLOSED")):
+        assert cli(action, hid, "--actor", "local", payload=receipt)["operation"] == expected
 
     (tmp / "jsonschema.py").write_text("raise ImportError('missing optional extra')")
     tools, denied, legacy = run(LIST, claim, ("tools/call", {"name": "handoff_list", "arguments": {}}))
