@@ -1,5 +1,6 @@
 """Process-level handoff checks using private temporary stores only."""
 import json
+import os
 import sqlite3
 import subprocess
 import sys
@@ -59,6 +60,30 @@ class HandoffCLI(unittest.TestCase):
             self.assertNotIn(json.loads(receipt)["token"].encode(), first)
         self.assertEqual(self.cli("import", data=self.raw), created)
         self.assertEqual(json.loads(self.cli("list")), [])
+
+    def test_broken_claim_pipe(self):
+        self.cli("emit", data=self.raw)
+        claim = ("claim", self.id, "--actor", "receiver", "--request", "lost-output")
+        command = [sys.executable, "-m", "lorekite_handoff_cli", "--db", str(self.db),
+                   "--layer", "demo", "--project", "orders", "--workspace", "backend", *claim]
+        for errors in (subprocess.PIPE, subprocess.STDOUT):
+            with self.subTest(stderr=errors):
+                reader, writer = os.pipe()
+                os.close(reader)  # No race between writing the receipt and losing the reader.
+                with os.fdopen(writer, "wb") as broken:
+                    p = subprocess.run(command, cwd=ROOT, stdout=broken, stderr=errors, timeout=15)
+                self.assertEqual(p.returncode, 4)
+                if errors == subprocess.PIPE:
+                    self.assertEqual(p.stderr, b'{"error":"storage or stream failure"}\n')
+        self.assertEqual(json.loads(self.cli("list")), [])
+        with closing(sqlite3.connect(self.db)) as db:
+            token, deadline = db.execute("SELECT token, deadline FROM handoff_v1").fetchone()
+        receipt = self.cli(*claim)
+        recovered = json.loads(receipt)
+        self.assertTrue(recovered["token"] == token)
+        self.assertEqual(recovered["lease_until"], deadline)
+        self.cli("ack", self.id, "--actor", "receiver", data=receipt)
+        self.cli("close", self.id, "--actor", "receiver", data=receipt)
 
     def test_expired_delivery(self):
         self.cli("emit", data=self.raw)

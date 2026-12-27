@@ -8,10 +8,32 @@ from contextlib import closing
 from pathlib import Path
 
 
+def _write(stream, text):
+    # Bypass Python's pending buffer: a failed flush would be retried during
+    # shutdown, replacing our exit code with 120. Keep Windows console support.
+    if stream is None or stream.closed:
+        raise OSError("unavailable stream")
+    raw = getattr(stream.buffer, "raw", stream.buffer)  # -u already uses raw streams
+    pending = memoryview(text.encode("utf-8"))
+    while pending:
+        sent = raw.write(pending)
+        if not sent:
+            raise OSError("incomplete write")
+        pending = pending[sent:]
+
+
+def _fail(code, message):
+    try:
+        _write(sys.stderr, json.dumps({"error": message}, separators=(",", ":")) + "\n")
+    except OSError:
+        return 4
+    return code
+
+
 class _Parser(argparse.ArgumentParser):
     def error(self, message):
         # Never echo arbitrary arguments (including a misplaced receipt).
-        self.exit(2, '{"error":"invalid arguments, use --help"}\n')
+        self.exit(_fail(2, "invalid arguments, use --help"))
 
 
 def _args():
@@ -104,6 +126,8 @@ def _run(args, core):
         doc = store.read_open(args.id)
         return _markdown(doc) if args.markdown else doc
     if verb == "claim":
+        if sys.stdout is None or sys.stdout.closed:
+            raise OSError("unavailable output")
         if sys.stdout.isatty():
             raise ValueError
         return store.claim(args.id, actor=args.actor, request=args.request, lease=args.lease)
@@ -124,24 +148,19 @@ def main():
     try:
         import lorekite_handoff as core
     except ImportError:
-        print('{"error":"install the handoff extra with pip install .[handoff]"}', file=sys.stderr)
-        return 2
+        return _fail(2, "install the handoff extra with pip install .[handoff]")
     try:
         result = _run(args, core)
         if not isinstance(result, str):
             result = json.dumps(result, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-        sys.stdout.buffer.write(result.encode("utf-8"))
-        sys.stdout.buffer.flush()
+        _write(sys.stdout, result)
         return 0
     except core.Conflict:
-        print('{"error":"unavailable or conflicting operation"}', file=sys.stderr)
-        return 3
+        return _fail(3, "unavailable or conflicting operation")
     except (ValueError, RecursionError, OverflowError):
-        print('{"error":"invalid input, scope or path, or unredirected claim"}', file=sys.stderr)
-        return 2
+        return _fail(2, "invalid input, scope or path, or unredirected claim")
     except (OSError, sqlite3.Error):
-        print('{"error":"storage or stream failure"}', file=sys.stderr)
-        return 4
+        return _fail(4, "storage or stream failure")
 
 
 if __name__ == "__main__":
