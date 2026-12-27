@@ -24,6 +24,20 @@ SQLite file in `$RAG_HOME/handoff-v1/` keyed by client (none for general)
 and SHA-256 of the canonical root path. Moving a checkout changes the queue.
 Manage retention separately, including when removing a client.
 
+### Storage boundary
+
+The structured MCP adapter currently requires POSIX ownership and mode checks.
+Windows servers keep the default tools only. Windows ACL enforcement has not
+been implemented. Use a trusted local filesystem and parent directories,
+without ACLs that grant additional access. RAG_HOME must belong to the server
+user and must not be writable by group or others. The adapter creates its
+queue directory with mode 0700 and database with 0600. SQLite inherits the
+database permissions for WAL and SHM. Before opening a store, the adapter
+rejects foreign ownership, symlinks, shared permissions and hard-linked files
+in the queue, including existing WAL, SHM and rollback journals. It never
+changes permissions on existing files. Inspect an unsafe store privately
+before retrying. These checks apply only to this adapter.
+
 ## Tool calls
 
 Example using a connected Python MCP session. Update the sample dates and ID

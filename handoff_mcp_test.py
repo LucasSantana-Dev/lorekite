@@ -1,11 +1,14 @@
 """Real stdio servers, disposable checkouts and no model access."""
 import json
 import os
+import sqlite3
+import stat
 import subprocess
 import sys
 import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 SERVER = HERE / "mcp_server.py"
@@ -75,9 +78,63 @@ def test_servers(tmp):
         assert names(tools) == LEGACY and denied["error"]["code"] == -32601
     assert not (tmp / "handoff-v1").exists()
 
+    if os.name != "posix":
+        tools, denied = run(LIST, begin)
+        assert names(tools) == LEGACY and "error" in denied
+        return
+
+    folder = tmp / "handoff-v1"
+    folder.mkdir(mode=0o700)
+    folder.chmod(0o755)
+    assert "error" in run(begin)[0]
+    assert not list(folder.iterdir()) and stat.S_IMODE(folder.stat().st_mode) == 0o755
+    folder.chmod(0o700)
+    folder.rmdir()
+    folder.symlink_to(orders)
+    assert "error" in run(begin)[0]
+    folder.unlink()
+
     tools, created, opened = run(LIST, begin, listing, RAG_HANDOFF_ACTOR="sender")
     assert names(tools) == LEGACY | {"handoff_v1_" + a for a in ("begin", "list", "claim", "ack", "close")}
     assert result(created) == {"id": hid} and result(opened)["ids"] == [hid]
+    db, = folder.glob("*.sqlite")
+    assert stat.S_IMODE(folder.stat().st_mode) == 0o700
+    assert stat.S_IMODE(db.stat().st_mode) == 0o600
+    from lorekite_handoff.mcp import _check_private
+    with patch("os.geteuid", return_value=os.geteuid() + 1):
+        for target in (folder, db):
+            try:
+                _check_private(target, directory=target == folder)
+            except PermissionError:
+                continue
+            raise AssertionError("accepted foreign owner")
+    saved = db.rename(folder / "saved")
+    db.symlink_to(saved)
+    assert "error" in run(listing)[0] and db.is_symlink()
+    db.unlink()
+    saved.rename(db)
+    db.chmod(0o644)
+    assert "error" in run(listing)[0] and stat.S_IMODE(db.stat().st_mode) == 0o644
+    db.chmod(0o600)
+    for suffix in ("-wal", "-shm", "-journal"):
+        side = Path(str(db) + suffix)
+        side.touch()
+        side.chmod(0o644)
+        assert "error" in run(listing)[0] and stat.S_IMODE(side.stat().st_mode) == 0o644
+        side.unlink()
+        side.symlink_to(db)
+        assert "error" in run(listing)[0] and side.is_symlink()
+        side.unlink()
+    conn = sqlite3.connect(db)
+    try:
+        assert conn.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+        conn.execute("SELECT count(*) FROM handoff_v1").fetchone()
+        assert result(run(listing)[0])["ids"] == [hid]
+        for suffix in ("-wal", "-shm"):
+            assert stat.S_IMODE(Path(str(db) + suffix).stat().st_mode) == 0o600
+    finally:
+        conn.close()
+
     for env in ({"cwd": other}, {"RAG_HANDOFF_WORKSPACE": "frontend"}):
         empty, wrong, denied = run(listing, begin, claim, **env)
         assert not result(empty)["ids"] and "error" in wrong and "error" in denied

@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import stat
 
 from jsonschema import Draft202012Validator
 
@@ -42,6 +43,8 @@ def binding():
     from config import ROOT, active_client
     from sqlrecall_autohook import _recall_root
 
+    if os.name != "posix" or ROOT.is_symlink():
+        raise ValueError("private storage unavailable")
     root = _recall_root({"cwd": os.getcwd()})
     if root is None:
         raise ValueError("unverified checkout")
@@ -55,11 +58,40 @@ def binding():
     return path, layer, _key(root.name), workspace, actor
 
 
+def _check_private(path, *, directory=False, home=False):
+    info = path.lstat()
+    valid = stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+    if not valid or info.st_uid != os.geteuid() or info.st_mode & (0o022 if home else 0o077):
+        raise PermissionError("unsafe storage")
+
+
+def _prepare(path):
+    # SQLite derives journal/WAL/SHM permissions from the database. Create it
+    # owner-only before connecting, without changing the server-wide umask.
+    home = path.parent.parent
+    home.mkdir(mode=0o700, parents=True, exist_ok=True)
+    _check_private(home, directory=True, home=True)
+    path.parent.mkdir(mode=0o700, exist_ok=True)
+    _check_private(path.parent, directory=True)
+    for suffix in ("-wal", "-shm", "-journal"):
+        try:
+            _check_private(path.with_name(path.name + suffix))
+        except FileNotFoundError:
+            pass
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError:
+        pass
+    else:
+        os.close(fd)
+    _check_private(path)
+
+
 def call(bound, name, args):
     if binding() != bound or not _VALIDATORS[name].is_valid(args):
         raise ValueError("invalid call")
     path, layer, project, workspace, actor = bound
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    _prepare(path)
     store = Store(path, layer=layer, project=project, workspace=workspace)
     if name == "handoff_v1_begin":
         result = {"id": store.begin(args["document"].encode("utf-8"))}
