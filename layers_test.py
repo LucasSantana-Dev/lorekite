@@ -445,6 +445,94 @@ def test_repo_scope_adapters():
         os.chdir(TMP)
 
 
+def test_nested_worktree_scope():
+    import sqlrecall_autohook as hook
+
+    outer, separate = ACME / "parent", ACME / "separate"
+    nested, unknown = outer / "nested", outer / "unlisted"
+    subprocess.run(["git", "init", "-q", str(outer)], check=True)
+    git = ["git", "-C", str(outer), "-c", "user.name=Demo", "-c", "user.email=demo@example.invalid"]
+    subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "fixture"], check=True)
+    for repo in (nested, separate, unknown):
+        subprocess.run([*git, "worktree", "add", "-q", "--detach", str(repo)], check=True)
+        assert (repo / ".git").is_file()
+    prompt = "pistachio recovery rotation runtime procedure"
+    docs = []
+    for repo in (outer, nested, separate, unknown):
+        (repo / "docs").mkdir()
+        docs.append(note(repo / "docs/guide.md", (prompt + " ") * 4))
+    link = TMP / "linked"
+    link.symlink_to(outer, target_is_directory=True)
+    alias = link / nested.name
+    files = [("repo-docs", path) for path in docs]
+    purge = list(map(str, docs))
+    roots = config.CURATED_REPOS
+    saved = roots[:]
+    os.chdir(nested / "docs")
+    try:
+        for order in ([outer, nested, separate], [separate, nested, outer], [outer, alias, separate]):
+            roots[:] = order
+            assert indexer.classify_repo(docs[1]) == "nested"
+            assert retrieval.cwd_repo() == "nested"
+            assert retrieval.cwd_repo(str(alias / "docs")) == "nested"
+            assert retrieval.cwd_repo(str(separate)) == "separate"
+            indexer.index_files(conn_for, MODEL, files, purge)
+            hits = retrieval.search(prompt, rerank=False)
+            assert [r["path"] for r in hits] == [str(docs[1])]
+            event = {"prompt": prompt, "cwd": str(alias / "docs")}
+            assert "nested/docs/guide.md" in hook.recall(event)
+            assert not hook.recall(dict(event, cwd=str(separate)))
+            with patch.dict(os.environ, RAG_CLIENT="beta"):
+                assert not hook.recall(event)
+                assert not retrieval.search(prompt, rerank=False)
+            assert not retrieval.search(prompt, cwd=str(unknown), rerank=False)
+            assert not indexer.classify_repo(docs[3])
+
+        roots[:] = [outer, nested]
+        code = nested / "retry.py"
+        suite = nested / "retry.bats"
+        code.write_text("def pistachio_rotation_procedure():\n    return True\n")
+        suite.write_text('@test "pistachio" { true; }\n')
+        paths = [str(code), str(suite)]
+        db = conn_for(ACME_DB)
+
+        def indexed():
+            return db.execute("SELECT repo, path FROM chunks WHERE path IN (?, ?) ORDER BY path", paths).fetchall()
+
+        indexer.index_files(conn_for, MODEL, indexer.iter_code_sources(), paths)
+        assert indexed() == [("nested", p) for p in sorted(paths)], indexed()
+        graph = nested / "graphify-out"
+        graph.mkdir()
+        (graph / "graph.json").write_text("{}")
+        indexer.index_files(conn_for, MODEL, [("code", code), ("code", suite)], paths)
+        assert not indexed()  # the parent's graph policy cannot override the child's
+
+        second = ACME / "copy" / "nested"
+        second.mkdir(parents=True)
+        other_name = ACME / "renamed"
+        other_name.symlink_to(nested, target_is_directory=True)
+        for conflict in (second, other_name, alias):
+            roots[:] = [outer, nested, conflict]
+            assert not indexer.classify_repo(docs[1])
+            assert not retrieval.search(prompt, rerank=False)
+            assert not retrieval.search(prompt, scope_repos=["nested"], rerank=False)
+            with patch.object(retrieval, "search") as search:
+                assert not hook.recall(event)
+                search.assert_not_called()
+        roots[:] = [outer]
+        assert not retrieval.search(prompt, rerank=False)
+        assert not hook.recall(event)
+        roots[:] = [outer, nested]
+        conn_for(ACME_DB).execute("UPDATE chunks SET repo='parent' WHERE path=?", (str(docs[1]),))
+        conn_for(ACME_DB).commit()
+        assert not retrieval.search(prompt, rerank=False)
+        indexer.index_files(conn_for, MODEL, [("repo-docs", alias / "docs/guide.md")], [str(docs[1])])
+        assert [r["repo"] for r in retrieval.search(prompt, rerank=False)] == ["nested"]
+    finally:
+        roots[:] = saved
+        os.chdir(TMP)
+
+
 def test_rerank_adapters():
     import mcp_server
     import query
@@ -620,7 +708,7 @@ if __name__ == "__main__":
              "test_case_insensitive_roots", "test_symlinked_glob_layer_move", "test_orphan_client_index_detected",
              "test_markdown_globs_with_directory_prefixes", "test_repo_scope_adapters", "test_rerank_adapters",
              "test_wal_cache", "test_wal_visible_before_commit", "test_replace_cache", "test_bats_discovery_and_incremental",
-             "test_bats_canonical_paths"]
+             "test_bats_canonical_paths", "test_nested_worktree_scope"]
     try:
         for name in order:
             globals()[name]()

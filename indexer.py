@@ -72,7 +72,7 @@ def _is_card_path(path) -> bool:
     return any(pat in n for pat in CARD_ONLY_PATH_PATTERNS)
 
 from config import CLIENTS, CURATED_REPOS, DB, MODEL_NAME, ROOT, WORKSTATION_CODE_GLOBS
-from config import _within, all_dbs, client_db, client_for_path, purged_client_for_path
+from config import RepoScope, all_dbs, client_db, client_for_path, purged_client_for_path
 from config import SOURCES as _CONFIG_SOURCES
 
 HOME = Path.home()
@@ -211,8 +211,9 @@ GIT_LOG_DAYS = 180
 def collect_commit_chunks() -> list[dict]:
     """Run git log on each curated repo; one chunk per commit (subject + body head)."""
     rows: list[dict] = []
+    scope = RepoScope(CURATED_REPOS)
     for repo in CURATED_REPOS:
-        if not (repo / ".git").exists():
+        if repo.name in scope.blocked or not (repo / ".git").exists():
             continue
         db = route(repo)
         if db is None:
@@ -310,18 +311,11 @@ def file_sha(path: Path) -> str:
 
 
 def classify_repo(path: Path) -> str | None:
-    # Compare against both the configured repo path and its resolved target —
-    # a configured path may be a symlink, and resolve() expands it, so matching
-    # only the unresolved path never hits.
-    rp = path.resolve()
-    for repo in CURATED_REPOS:
-        for base in (repo, repo.resolve()):
-            try:
-                rp.relative_to(base)
-                return repo.name
-            except ValueError:
-                continue
-    return None
+    try:
+        root = RepoScope(CURATED_REPOS).match(path)
+    except (ValueError, OSError, RuntimeError):
+        return None
+    return root.name if root else None
 
 
 _MODIFIED_RE = re.compile(r"^\s*modified:\s*['\"]?([0-9][0-9T:.+\-]*Z?)['\"]?\s*$", re.M)
@@ -619,9 +613,14 @@ def index_files(
                 conn.execute("DELETE FROM chunks WHERE path = ?", (p,))
     total = 0
     batches: dict[Path, tuple[list[str], list[dict]]] = {}
-    seen_bats: set[Path] = set()
+    scope = RepoScope(CURATED_REPOS)
+    seen_code: set[Path] = set()
     for stype_hint, path in files:
         bats = path.suffix.lower() == ".bats"
+        try:
+            root = scope.match(path)
+        except (ValueError, OSError, RuntimeError):
+            continue
         if bats:
             # Full scans can use a symlinked repo root. Incremental paths and
             # stored rows use real paths. Never trust a glob or directory label
@@ -629,19 +628,18 @@ def index_files(
             if path.is_symlink():
                 continue
             path = path.resolve()
-            if path in seen_bats or "quarantine" in path.parts:
+            if "quarantine" in path.parts:
                 continue
-            seen_bats.add(path)
-            base = next((root for root in map(Path.resolve, CURATED_REPOS) if path.is_relative_to(root)), None)
-            if base is None or is_excluded_path(path.relative_to(base)) or has_graph(base):
+            base = root.resolve() if root else None
+            if base is None or is_excluded_path(path.relative_to(base)):
                 continue
             stype_hint = "code"
-        elif stype_hint == "code":
-            _repo = next(
-                (r for r in CURATED_REPOS if _within(path, r)), None
-            )
-            if _repo is not None and has_graph(_repo):
-                continue  # graphed repo: code chunks excluded (incremental path too)
+        if stype_hint == "code":
+            # A full scan may encounter the same file from parent and child.
+            real = path.resolve()
+            if real in seen_code or (root is not None and has_graph(root)):
+                continue
+            seen_code.add(real)
         try:
             if bats and path.stat().st_size > MAX_FILE_BYTES:
                 continue
@@ -667,7 +665,7 @@ def index_files(
         sha = file_sha(path)
         mtime = note_time(path, text) if stype_hint == "memory" else path.stat().st_mtime
         stype = stype_hint if stype_hint != "code" else "code"
-        repo = classify_repo(path)
+        repo = root.name if root else None
         language = detect_language(path)
         if stype in CARD_ONLY_TYPES or _is_card_path(path):
             card = build_card_chunk(stype, path, text)

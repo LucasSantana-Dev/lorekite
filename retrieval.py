@@ -19,7 +19,7 @@ from rank_bm25 import BM25Okapi
 
 from model_errors import explain_embedding_policy
 
-from config import DIM, MODEL_NAME, QLOG, ROOT, active_client, query_dbs
+from config import DIM, MODEL_NAME, QLOG, ROOT, RepoScope, active_client, query_dbs
 from config import CURATED_REPOS as REPO_ROOTS
 
 RRF_K = 60
@@ -279,15 +279,9 @@ def _safe_cwd() -> str:
 
 
 def cwd_repo(cwd: str | None = None) -> str | None:
-    """Detect which curated repo the cwd lives in, returning the repo.name."""
-    path = Path(cwd or _safe_cwd()).resolve()
-    for repo in REPO_ROOTS:
-        try:
-            path.relative_to(repo)
-            return repo.name
-        except ValueError:
-            continue
-    return None
+    """Return the configured label. Unsafe matches must not become unscoped searches."""
+    root = RepoScope(REPO_ROOTS).match(Path(cwd or _safe_cwd()))
+    return root.name if root else None
 
 
 def _load(db: Path, scope_types: list[str] | None, scope_repos: list[str] | None) -> tuple:
@@ -380,9 +374,14 @@ def search(
     if scope_repos == ["all"]:
         scope_repos = None
     elif scope_repos is None:
-        detected = cwd_repo(cwd)
+        try:
+            detected = cwd_repo(cwd)
+        except (ValueError, OSError, RuntimeError):
+            return []
         if detected:
             scope_repos = [detected]
+    elif RepoScope(REPO_ROOTS).blocked.intersection(scope_repos):
+        return []
     # Layers come from the process (config.active_client), never from `cwd`:
     # `cwd` is a tool-call argument and only drives repo auto-scoping above.
     dbs = query_dbs()
