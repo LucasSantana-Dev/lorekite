@@ -148,20 +148,30 @@ printed by `command -v lorekite-mcp` as the `command` value.
 The two search tools are listed below. The three handoff tools are covered in [Session capture and handoffs](#session-capture-and-handoffs).
 
 - `rag_query` — full-corpus hybrid search (code, docs, commits, notes).
-  Auto-scopes to the repo your agent is working in.
+  Auto-scopes to the repo your agent is working in. For an explicit search
+  across repos, use `scope_repos=["all"]` or `lorekite-query "topic" --scope-repo all`.
+  Both keep the process's client-layer restrictions.
 - `search_knowledge` — cross-project search over durable knowledge only
   (memory/standards/plans/handoffs/adrs; configurable via
   `RAG_KNOWLEDGE_SCOPE`). Never reranked, by measurement.
 
 `examples/claude-code/recall-hooks.json` wires the full loop with one
 command, `sqlrecall-autohook` (an alias of `lorekite-autohook`), that runs the same on macOS, Linux and Windows:
-auto-recall on every prompt (`recall`, UserPromptSubmit), incremental reindex
+automatic recall on eligible prompts (`recall`, UserPromptSubmit), incremental reindex
 when the agent writes a file that matches `sources.yaml` (`reindex`,
 PostToolUse), and drift reindex plus the weekly report at session start
-(`drift`, `report`). Model loads and reindexing run in a detached background
-process, so the agent never waits on them. The `.sh` files next to it are
+(`drift`, `report`). Recall runs synchronously. Reindexing and report
+generation run in the background. The `.sh` files next to it are
 thin bash wrappers for setups that already point at them, and
 `rag-nightly-rebuild.sh` adds a nightly rebuild with an eval regression gate.
+
+Automatic recall uses the same strict rule for shared and personal projects.
+The event must include an absolute `cwd` in the hook process's Git checkout.
+Configure that checkout under `repos` with an absolute path and a unique
+directory name other than `all`. Linked worktrees need their own entry.
+Only existing files in that checkout and client scope can supply hints.
+Missing or ambiguous project context yields no hints. Use explicit search
+for cross-project notes, commit records or other non-file results.
 
 ## Session capture and handoffs
 
