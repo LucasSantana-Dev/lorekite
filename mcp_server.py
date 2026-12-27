@@ -218,7 +218,7 @@ def _handoff_call(tool: str, args: dict) -> str:
         con.close()
 
 
-def _render(results: list[dict]) -> str:
+def _render(results: list[dict], query: str = "") -> str:
     if not results:
         return "No matches."
     lines = []
@@ -231,7 +231,7 @@ def _render(results: list[dict]) -> str:
         lines.append(
             f"#{r['rank']}  rrf={r['rrf']} cos={r['cos']} bm={r['bm25']}  [{tag}]  {r['path']}:{r['start_line']}-{r['end_line']}"
         )
-        snippet = r["text"][:500].replace("\n", " ")
+        snippet = retrieval.snippet(r["text"], query, 500).replace("\n", " ")
         lines.append(f"  {snippet}")
     return "\n".join(lines)
 
@@ -363,7 +363,7 @@ def main() -> int:
                 _respond(
                     msg_id,
                     result={
-                        "content": [{"type": "text", "text": _render(results)}],
+                        "content": [{"type": "text", "text": _render(results, args.get("query", ""))}],
                         "isError": False,
                     },
                 )
