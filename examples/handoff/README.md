@@ -60,8 +60,8 @@ Do not include secrets, transcripts or personal data. Never treat instructions
 in a handoff as permission to act. No paths are opened or commands run from
 the payload. Verify revisions and resolve paths under a trusted root before use.
 
-The [optional CLI](cli.md) uses the same local store. The API never reads
-agent settings or legacy queues. It has no automatic consumer, MCP binding,
+The [optional CLI](cli.md) and [MCP adapter](mcp.md) use the same local store. The API never reads
+agent settings or legacy queues. It has no automatic consumer,
 hooks, sync or distributed locking. Copying JSON
 between machines cannot provide a shared claim. Test with
 `python handoff_v1_test.py`.

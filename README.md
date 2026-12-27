@@ -145,7 +145,7 @@ Without the plugin, register the server yourself:
 If your client runs outside the activated shell, use the absolute path
 printed by `command -v lorekite-mcp` as the `command` value.
 
-The two search tools are listed below. The three handoff tools are covered in [Session capture and handoffs](#session-capture-and-handoffs).
+The two search tools are listed below. The three default handoff tools are covered in [Session capture and handoffs](#session-capture-and-handoffs).
 
 - `rag_query` — full-corpus hybrid search (code, docs, commits, notes).
   Auto-scopes to the repo your agent is working in. For an explicit search
@@ -200,6 +200,8 @@ lorekite-hook --agent claude-code --event session-start   # reads the hook JSON 
 - **MCP tools.** `handoff_begin` (leave a written handoff), `handoff_list`,
   `handoff_accept`. The layer always comes from the server process, never
   from a tool argument.
+- [Structured MCP handoffs](examples/handoff/mcp.md) are opt-in. They use a
+  separate queue with recoverable claims, acknowledgements and explicit closure.
 
 Adapters: `examples/claude-code/capture-hooks.json` (merge into
 `settings.json`), `examples/codex/hooks.json`, and
