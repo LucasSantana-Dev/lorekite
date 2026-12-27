@@ -5,7 +5,7 @@
 #   though `lorekite` isn't on PyPI yet — the first run creates the project), with:
 #     PyPI Project Name:  lorekite
 #     Owner:              LucasSantana-Dev
-#     Repository name:    sqlrecall
+#     Repository name:    lorekite
 #     Workflow filename:  publish.yml
 #     Environment name:   pypi
 #

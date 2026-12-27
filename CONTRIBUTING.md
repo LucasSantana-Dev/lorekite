@@ -12,7 +12,7 @@ we want most right now:
 ## Dev setup
 
 ```bash
-git clone https://github.com/LucasSantana-Dev/sqlrecall && cd sqlrecall
+git clone https://github.com/LucasSantana-Dev/lorekite && cd lorekite
 python3 -m venv venv && venv/bin/pip install -e .
 
 cp sources.yaml.example sources.yaml   # works as-is: indexes this repo

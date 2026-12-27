@@ -31,9 +31,9 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/LucasSantana-Dev/sqlrecall"
-Repository = "https://github.com/LucasSantana-Dev/sqlrecall"
-Benchmark = "https://github.com/LucasSantana-Dev/sqlrecall/blob/main/BENCHMARK.md"
+Homepage = "https://github.com/LucasSantana-Dev/lorekite"
+Repository = "https://github.com/LucasSantana-Dev/lorekite"
+Benchmark = "https://github.com/LucasSantana-Dev/lorekite/blob/main/BENCHMARK.md"
 
 [project.scripts]
 lorekite-build = "indexer:main"
