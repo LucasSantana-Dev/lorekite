@@ -144,12 +144,10 @@ def _recall_root(event: dict) -> Path | None:
     if cwd != here and _checkout(cwd) != root:
         return None
 
-    from config import CURATED_REPOS, active_client, client_for_path, purged_client_for_path
-    # Indexing uses the configured basename. "all" is a retrieval sentinel.
-    matches = [repo for repo in CURATED_REPOS if repo.name == root.name]
-    if root.name == "all" or len(matches) != 1 or not matches[0].is_absolute():
-        return None
-    if matches[0].resolve(strict=True) != root:
+    from config import CURATED_REPOS, RepoScope, active_client, client_for_path, purged_client_for_path
+    # The checkout must match the configured label as well as its physical root.
+    repo = RepoScope(CURATED_REPOS).match(root)
+    if repo is None or not repo.is_absolute() or repo.name != root.name or repo.resolve(strict=True) != root:
         return None
     client = active_client()
     if any(client_for_path(p) != client or purged_client_for_path(p) for p in (root, here, cwd)):

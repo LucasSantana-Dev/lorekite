@@ -30,6 +30,7 @@ import json
 import os
 import re
 import sys
+from collections import Counter
 from pathlib import Path
 
 import yaml
@@ -142,6 +143,38 @@ def _within(child: Path | str, parent: Path | str) -> bool:
     """child == parent or child under parent, compared as the FS would."""
     c, p = _fold(str(child)), _fold(str(parent)).rstrip(os.sep)
     return c == p or c.startswith(p + os.sep)
+
+
+class RepoScope:
+    """Snapshot canonical roots once per index batch or query. Labels stay configured basenames."""
+
+    def __init__(self, repos: list[Path]):
+        pairs = [(r.resolve(), r) for r in repos]
+        names = Counter(_fold(r.name) for r in repos)
+        paths = Counter(_fold(str(root)) for root, _ in pairs)
+        self.blocked = {
+            r.name for root, r in pairs
+            if r.name == "all" or names[_fold(r.name)] > 1 or paths[_fold(str(root))] > 1
+        }
+        self.roots = {_fold(str(root)): (root, repo) for root, repo in pairs}
+
+    def match(self, path: Path) -> Path | None:
+        """None means outside the catalog. Reject unsafe matches instead of widening to all."""
+        resolved = path.resolve()
+        parents = (resolved, *resolved.parents)
+        for depth, root in enumerate(parents):
+            match = self.roots.get(_fold(str(root)))
+            if match is None:
+                continue
+            canonical, repo = match
+            # macOS may also have case-sensitive volumes. Never grant a match by folding alone.
+            if repo.name in self.blocked or (canonical != root and not canonical.samefile(root)):
+                raise ValueError("ambiguous repository scope")
+            # Linked worktrees have a .git file rather than a directory.
+            if any((p / ".git").exists() for p in parents[:depth]):
+                raise ValueError("unregistered nested checkout")
+            return repo
+        return None
 
 
 # Slugs become file names: restrict them so a slug can never escape ROOT.
