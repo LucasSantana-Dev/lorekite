@@ -4,11 +4,13 @@ Loaded once per process (sqlite read + tokenize) and cached by scope signature.
 """
 from __future__ import annotations
 
+import atexit
 import os
 import re
 import sqlite3
 import sys
 import threading
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +19,7 @@ from rank_bm25 import BM25Okapi
 
 from model_errors import explain_embedding_policy
 
-from config import DIM, MODEL_NAME, QLOG, ROOT, active_client, all_dbs, query_dbs
+from config import DIM, MODEL_NAME, QLOG, ROOT, active_client, query_dbs
 from config import CURATED_REPOS as REPO_ROOTS
 
 RRF_K = 60
@@ -41,23 +43,78 @@ _reranker = None
 # query arriving while the MCP server's prewarm thread is still loading blocks
 # instead of double-loading multi-GB models (measured: 80s query + swap storm).
 _loader_lock = threading.Lock()
-_cache: dict[tuple, tuple[list[dict], np.ndarray, BM25Okapi]] = {}
-# (mtime, size) of DB at last cache fill. Any write to index.sqlite (incremental
-# reindex, full rebuild, export swap) invalidates every cached scope on the next
-# _load: without this the long-lived MCP server serves a pre-write snapshot
-# forever (found 2026-07-29: memory notes invisible to rag_query until restart).
-_cache_db_stamp: tuple[float, int] | None = None
+# Publish the stamp and corpus together, per database and scope.
+_cache: dict[tuple, tuple[tuple, tuple[list[dict], np.ndarray, BM25Okapi]]] = {}
 
 
-def _db_stamp() -> tuple:
-    stamps = []
-    for db in all_dbs():
+# data_version values are comparable only on the same connection. Each new
+# observer gets a unique token, including after an error or file replacement.
+_observer_lock = threading.Lock()
+_observers: dict[Path, tuple[tuple, object, sqlite3.Connection]] = {}
+
+
+def _forget(db: Path) -> None:
+    entry = _observers.pop(db, None)
+    if entry:
+        entry[2].close()
+
+
+def _close_observers() -> None:
+    with _observer_lock:
+        for db in list(_observers):
+            _forget(db)
+
+
+atexit.register(_close_observers)
+
+
+def _before_fork() -> None:
+    # Keep the lock until fork so no other thread can reopen a handle.
+    _observer_lock.acquire()
+    for db in list(_observers):
+        _forget(db)
+
+
+def _after_fork() -> None:
+    global _loader_lock
+    _loader_lock = threading.Lock()
+    _observer_lock.release()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(before=_before_fork, after_in_parent=_observer_lock.release,
+                        after_in_child=_after_fork)
+
+
+def _open_reader(db: Path) -> sqlite3.Connection:
+    return sqlite3.connect(db.absolute().as_uri() + "?mode=ro", uri=True, timeout=10,
+                           check_same_thread=False, isolation_level=None)
+
+
+def _db_stamp(db: Path) -> tuple:
+    # WAL frames can be visible on disk before SQLite publishes a commit.
+    # Poll through a serialized, autocommit observer with no retained cursor.
+    db = db.absolute()
+    with _observer_lock:
         try:
-            st = os.stat(db)
-            stamps.append((st.st_mtime, st.st_size))
-        except OSError:
-            stamps.append((0.0, 0))
-    return tuple(stamps)
+            st = db.stat()
+            identity = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+            entry = _observers.get(db)
+            if entry is None or entry[0] != identity:
+                _forget(db)
+                entry = _observers[db] = (identity, object(), _open_reader(db))
+            _, token, conn = entry
+            with closing(conn.execute("PRAGMA data_version")) as cursor:
+                version, = cursor.fetchone()
+            return token, version
+        except FileNotFoundError:
+            _forget(db)
+            return ()
+        except (OSError, sqlite3.Error):
+            _forget(db)
+            raise
+
+
 # Reranker model. Override with RAG_RERANK_MODEL env var.
 # Default kept on ms-marco-MiniLM-L-6-v2 (lightweight, fast, no download
 # needed — already cached). Swap to "BAAI/bge-reranker-v2-m3" for +5-10pp
@@ -194,40 +251,27 @@ def cwd_repo(cwd: str | None = None) -> str | None:
 
 
 def _load(db: Path, scope_types: list[str] | None, scope_repos: list[str] | None) -> tuple:
-    global _cache_db_stamp
-    stamp = _db_stamp()
-    if _cache_db_stamp is None:
-        with _loader_lock:
-            if _cache_db_stamp is None:
-                _cache_db_stamp = stamp
-    elif stamp != _cache_db_stamp:
-        with _loader_lock:
-            if stamp != _cache_db_stamp:  # re-check: another thread may have invalidated
-                _cache.clear()
-                _cache_db_stamp = stamp
-                print("rag-index: index.sqlite changed; corpus cache invalidated",
-                      file=sys.stderr)
     key = (
         str(db),
         tuple(sorted(scope_types)) if scope_types else None,
         tuple(sorted(scope_repos)) if scope_repos else None,
     )
-    if key in _cache:
-        return _cache[key]
+    entry = _cache.get(key)
+    if entry is not None and entry[0] == _db_stamp(db):
+        return entry[1]
     with _loader_lock:
-        if key in _cache:  # re-check: prewarm thread may have filled it while we waited
-            return _cache[key]
-        return _load_uncached(key, db, scope_types, scope_repos)
+        stamp = _db_stamp(db)
+        entry = _cache.get(key)
+        if entry is not None and entry[0] == stamp:
+            return entry[1]
+        # Stamp before reading so a concurrent write cannot bless old rows.
+        corpus = _load_uncached(db, scope_types, scope_repos) if stamp else (
+            [], np.zeros((0, DIM), dtype=np.float32), BM25Okapi([[""]]))
+        _cache[key] = (stamp, corpus)
+        return corpus
 
 
-def _load_uncached(key: tuple, db: Path, scope_types: list[str] | None, scope_repos: list[str] | None) -> tuple:
-    if not db.exists():
-        # A configured client layer that was never built (or was purged) is an
-        # empty layer. Never let the read path create the file.
-        _cache[key] = ([], np.zeros((0, DIM), dtype=np.float32), BM25Okapi([[""]]))
-        return _cache[key]
-    conn = sqlite3.connect(db, timeout=10)
-    conn.execute("PRAGMA busy_timeout=10000")  # WAL+timeout hardening (WAL set by writer)
+def _load_uncached(db: Path, scope_types: list[str] | None, scope_repos: list[str] | None) -> tuple:
     where: list[str] = []
     params: list[Any] = []
     if scope_types:
@@ -245,15 +289,14 @@ def _load_uncached(key: tuple, db: Path, scope_types: list[str] | None, scope_re
     # Stable last resort for equal scores, including after an incremental
     # delete/reinsert. SQLite row IDs depend on ingestion order.
     sql += " ORDER BY path, start_line, end_line, source_type, symbol, text"
-    cur = conn.execute(sql, params)
-    rows = cur.fetchall()
-    conn.close()
+    # A purged layer must never be recreated by a racing reader.
+    with closing(_open_reader(db)) as conn:
+        rows = conn.execute(sql, params).fetchall()
     if not rows:
         empty_meta: list[dict] = []
         empty_embs = np.zeros((0, DIM), dtype=np.float32)
         bm25 = BM25Okapi([[""]])
-        _cache[key] = (empty_meta, empty_embs, bm25)
-        return _cache[key]
+        return empty_meta, empty_embs, bm25
     embs = np.frombuffer(b"".join(r[9] for r in rows), dtype=np.float32).reshape(-1, DIM)
     meta = [
         {
@@ -272,8 +315,7 @@ def _load_uncached(key: tuple, db: Path, scope_types: list[str] | None, scope_re
     ]
     tokens = [_tokenize(f"{m['symbol']} {m['text']}") for m in meta]
     bm25 = BM25Okapi(tokens)
-    _cache[key] = (meta, embs, bm25)
-    return _cache[key]
+    return meta, embs, bm25
 
 
 def search(
@@ -303,7 +345,26 @@ def search(
             scope_repos = [detected]
     # Layers come from the process (config.active_client), never from `cwd`:
     # `cwd` is a tool-call argument and only drives repo auto-scoping above.
-    layers = [_load(db, scope_types, scope_repos) for db in query_dbs()]
+    dbs = query_dbs()
+    # A commit during embedding or ranking can remove a hit or reuse its ID.
+    # Retry once on a fresh snapshot, then withhold unstable results.
+    for _ in range(2):
+        before = [_db_stamp(db) for db in dbs]
+        results = _search_layers(dbs, query, top, scope_types, scope_repos, rerank)
+        if before == [_db_stamp(db) for db in dbs]:
+            break
+    else:
+        return []
+    if results and os.environ.get("RAG_QLOG", "off").lower() in ("on", "1", "true"):
+        _log_query(query, scope_types, scope_repos, cwd, results[0]["reranked"], results)
+    return results
+
+
+def _search_layers(
+    dbs: list[Path], query: str, top: int, scope_types: list[str] | None,
+    scope_repos: list[str] | None, rerank: bool | None,
+) -> list[dict]:
+    layers = [_load(db, scope_types, scope_repos) for db in dbs]
     if not any(layer[0] for layer in layers):
         return []
 
@@ -378,10 +439,6 @@ def search(
                 "text": m["text"],
             }
         )
-    # Query telemetry (local sqlite, powers report.py). Default OFF in the
-    # public distribution — opt in with RAG_QLOG=on.
-    if os.environ.get("RAG_QLOG", "off").lower() in ("on", "1", "true"):
-        _log_query(query, scope_types, scope_repos, cwd, rerank, results)
     return results
 
 

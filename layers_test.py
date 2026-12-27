@@ -107,6 +107,116 @@ GEN_DB, ACME_DB, BETA_DB = config.DB, config.client_db("acme"), config.client_db
 indexer.index_files(conn_for, MODEL, indexer.iter_md_sources(), [])
 
 
+def test_wal_cache():
+    from concurrent.futures import ThreadPoolExecutor
+    from contextlib import closing
+
+    path = note(NOTES / "live.md", "oldmarker receipt policy for archiving all synthetic receipts every Friday")
+
+    def update():
+        files = [("memory", path)] if path.exists() else []
+        indexer.index_files(conn_for, MODEL, files, [str(path)])
+
+    def hits():
+        rows = retrieval.search("marker", top=20, scope_repos=["all"], rerank=False)
+        return "".join(r["text"] for r in rows if r["path"] == str(path))
+
+    update()
+    with closing(sqlite3.connect(GEN_DB)) as reader:
+        reader.execute("BEGIN")
+        reader.execute("SELECT count(*) FROM chunks").fetchone()
+        before = GEN_DB.stat()
+        assert "oldmarker" in hits()
+        other = retrieval._load(BETA_DB, None, None)
+        note(path, "newmarker receipt policy for archiving all synthetic receipts every Monday")
+        update()
+        with ThreadPoolExecutor(4) as pool:
+            for text in pool.map(lambda _: hits(), range(8)):
+                assert "newmarker" in text and "oldmarker" not in text
+        assert retrieval._load(BETA_DB, None, None) is other
+        # A deletion can commit after loading but before ranking finishes.
+        encode = MODEL.encode
+
+        def delete_once(*args, **kwargs):
+            if path.exists():
+                path.unlink()
+                update()
+            return encode(*args, **kwargs)
+
+        with patch.object(MODEL, "encode", delete_once):
+            assert not hits()
+        assert not hits()
+        after = GEN_DB.stat()
+        assert (before.st_mtime_ns, before.st_size) == (after.st_mtime_ns, after.st_size)
+
+
+def test_wal_visible_before_commit():
+    path = note(NOTES / "commit.md", "oldmarker receipt policy for archiving all synthetic receipts every Friday")
+    indexer.index_files(conn_for, MODEL, [("memory", path)], [str(path)])
+    writer = conn_for(GEN_DB)
+    wal = Path(f"{GEN_DB}-wal")
+    stat = Path.stat
+
+    def hits():
+        return "".join(r["text"] for r in retrieval.search("marker", top=20, scope_repos=["all"], rerank=False)
+                       if r["path"] == str(path))
+
+    assert "oldmarker" in hits()
+    for sql, old, new in (("UPDATE chunks SET text='newmarker'", "oldmarker", "newmarker"),
+                          ("DELETE FROM chunks", "newmarker", "")):
+        writer.execute(sql + " WHERE path=?", (str(path),))
+        # Simulate the WAL frames already on disk before SQLite publishes
+        # the commit. The observed WAL attributes stay identical across it.
+        visible = list(wal.stat())
+        visible[6] += 4096  # simulate the new file size during the pre-commit window
+        future = os.stat_result(visible)
+        with patch.object(Path, "stat", lambda p, **kw: future if p == wal else stat(p, **kw)):
+            retrieval._cache.clear()  # force a snapshot in the pre-commit window
+            assert old in hits()
+            writer.commit()
+            for _ in range(10):
+                assert hits() == new
+    with patch.object(retrieval, "_load_uncached", wraps=retrieval._load_uncached) as load:
+        for _ in range(50):
+            assert not hits()
+        load.assert_not_called()
+    # No observer may pin WAL frames or reuse a generation on reconnect.
+    stamp = retrieval._db_stamp(GEN_DB)
+    assert writer.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone() == (0, 0, 0)
+    retrieval._close_observers()
+    assert retrieval._db_stamp(GEN_DB)[0] is not stamp[0]
+
+
+def test_replace_cache():
+    from contextlib import closing
+
+    db = TMP / "swap.sqlite"
+    replacement = TMP / "replacement.sqlite"
+    for target, text in ((db, "oldmarker"), (replacement, "newmarker")):
+        with closing(indexer.connect(target)) as conn:
+            conn.execute("""INSERT INTO chunks
+                (source_type, path, start_line, end_line, text, file_sha, mtime, embedding)
+                VALUES ('memory', 'demo', 1, 1, ?, 'fixture', 1, ?)""", (text, MODEL.encode([text]).tobytes()))
+            conn.commit()
+    old = retrieval._load(db, None, None)
+    assert retrieval._load(db, None, None) is old
+    stamp = db.stat()
+    assert stamp.st_size == replacement.stat().st_size
+    os.utime(replacement, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    replacement.replace(db)
+    assert retrieval._load(db, None, None)[0][0]["text"] == "newmarker"
+    # A broken replacement must not fall back to the previous cached rows.
+    db.write_bytes(b"invalid sqlite database")
+    try:
+        retrieval._load(db, None, None)
+    except sqlite3.DatabaseError:
+        pass
+    else:
+        raise AssertionError("expected a read error, not cached data")
+    db.unlink()
+    assert not retrieval._load(db, None, None)[0] and not db.exists()
+
+
 def test_routing():
     assert paths_in(GEN_DB) == {"general.md", "lesson.md", "linked.md"}, paths_in(GEN_DB)
     assert paths_in(ACME_DB) == {"acme-rule.md"}, paths_in(ACME_DB)
@@ -407,13 +517,15 @@ if __name__ == "__main__":
              "test_sessions_route_by_recorded_cwd", "test_slug_cannot_escape_root",
              "test_frontmatter_variants_fail_closed", "test_roots_and_db_validation",
              "test_case_insensitive_roots", "test_symlinked_glob_layer_move", "test_orphan_client_index_detected",
-             "test_markdown_globs_with_directory_prefixes", "test_repo_scope_adapters", "test_rerank_adapters"]
+             "test_markdown_globs_with_directory_prefixes", "test_repo_scope_adapters", "test_rerank_adapters",
+             "test_wal_cache", "test_wal_visible_before_commit", "test_replace_cache"]
     try:
         for name in order:
             globals()[name]()
             print(f"ok  {name}")
     finally:
         os.chdir(Path(__file__).resolve().parent)
+        retrieval._close_observers()
         for c in CONNS.values():
             c.close()
         shutil.rmtree(TMP, ignore_errors=True)
