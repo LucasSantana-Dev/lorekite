@@ -13,7 +13,7 @@ Pairs with session-memory tools like
 [ai-memory](https://github.com/akitaonrails/ai-memory): they remember what
 happened, sqlrecall finds what was written down.
 
-> **Formerly `shelfmark`.** Renamed in 1.2.0. `pip install sqlrecall` replaces
+> **Formerly `shelfmark`.** Renamed in 1.2.0. The `sqlrecall` package replaces
 > `shelfmark-rag`; the old `shelfmark-*` commands still work as aliases, and an
 > existing `~/.shelfmark` data dir is picked up automatically when
 > `~/.sqlrecall` does not exist.
@@ -58,15 +58,25 @@ Design choices that fell out of a year of measured iteration (see
 
 ## Quickstart
 
-```bash
-pip install sqlrecall   # or: pipx install sqlrecall
+Use Git and Python 3.10+ in a POSIX shell. Install the pinned 1.2.0
+source in a virtual environment and activate it in each new shell.
 
-sqlrecall-build      # first run writes a starter ~/.sqlrecall/sources.yaml — edit it, then rerun
-sqlrecall-query "how do we handle retry timeouts"
+```bash
+python3 -m venv "$HOME/.venvs/sqlrecall"
+. "$HOME/.venvs/sqlrecall/bin/activate"
+python -m pip install "git+https://github.com/LucasSantana-Dev/sqlrecall.git@92c4a16781a3cad0af579016f5805d0d93a8d030"
+sqlrecall-build --help
 ```
 
-First build downloads `intfloat/multilingual-e5-small` (~120MB). Everything
-after that runs offline.
+The help command creates `~/.sqlrecall/sources.yaml` if missing (or uses
+your configured `RAG_HOME`). Edit it to select your sources before indexing.
+Installation and the first download of `intfloat/multilingual-e5-small`
+require network access. Use `--fast` to skip the optional reranker download.
+
+```bash
+sqlrecall-build
+sqlrecall-query --fast "how do we handle retry timeouts"
+```
 
 <details>
 <summary>Prefer a local checkout instead? (contributing, editing the source)</summary>
@@ -84,12 +94,9 @@ venv/bin/sqlrecall-query "how do we handle retry timeouts"
 ## Claude Code plugin
 
 One install wires the MCP server, auto-recall, reindex on write, and session
-capture with handoffs. The plugin calls the `sqlrecall-*` commands, so install
-the package first:
-
-```bash
-pipx install sqlrecall
-```
+capture with handoffs. Follow the [Quickstart](#quickstart) first, then
+launch Claude Code from the activated shell so the plugin can find the
+`sqlrecall-*` commands.
 
 ```
 /plugin install sqlrecall --marketplace LucasSantana-Dev/sqlrecall
@@ -115,7 +122,8 @@ Without the plugin, register the server yourself:
 }
 ```
 
-(Local checkout instead of `pipx install`? Use `"command": "/path/to/sqlrecall/venv/bin/sqlrecall-mcp"`.)
+If your client runs outside the activated shell, use the absolute path
+printed by `command -v sqlrecall-mcp` as the `command` value.
 
 Two tools:
 
