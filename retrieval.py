@@ -147,6 +147,29 @@ def _tokenize(text: str) -> list[str]:
     return out
 
 
+def _symbol_lookups(query: str) -> set[str]:
+    """Reserve the definition bonus for identifiers and explicit lookups."""
+    query = query.strip()
+    lookups = set()
+    tokens = list(_TOKEN_RE.finditer(query))
+    for i, match in enumerate(tokens):
+        token = match.group()
+        if len(token) < 4 or token.lower() in _SYM_STOP:
+            continue
+        previous = tokens[i - 1].group().lower() if i else ""
+        following = tokens[i + 1].group().lower() if i + 1 < len(tokens) else ""
+        left = query[match.start() - 1] if match.start() else ""
+        right = query[match.end():match.end() + 1]
+        if (token == query
+                or re.search(r"[_$0-9]|[a-z][A-Z]", token)
+                or left == "." or right == "(" or left == right == "`"
+                or previous in {"def", "function", "class", "interface"}
+                or following in {"function", "class", "interface", "definition", "defined"}
+                or (i >= 2 and previous == "of" and tokens[i - 2].group().lower() == "definition")):
+            lookups.add(token.lower())
+    return lookups
+
+
 def _safe_cwd() -> str:
     """os.getcwd() raises FileNotFoundError if the server's cwd was deleted
     (e.g. launched from a later-pruned worktree); every tools/call then dies
@@ -381,10 +404,8 @@ def _fuse(
             rrf[int(idx)] = rrf.get(int(idx), 0.0) + 1.0 / (RRF_K + rank + 1)
         for rank, idx in enumerate(bm_order[:fusion_window]):
             rrf[int(idx)] = rrf.get(int(idx), 0.0) + BM25_WEIGHT / (RRF_K + rank + 1)
-        # Symbol-definition boost: chunks whose defined symbol matches a query identifier get a
-        # rank-0 signal — targets "where is X defined / X interface" queries (chunks.symbol is
-        # populated; the symbols_* call-graph tables are not). Validated +2.8pp code, 0 regressions.
-        q_idents = {t.lower() for t in _TOKEN_RE.findall(query) if len(t) >= 4 and t.lower() not in _SYM_STOP}
+        # A plain word in prose can also be the name of an unrelated function.
+        q_idents = _symbol_lookups(query)
         if q_idents:
             for i, m in enumerate(meta):
                 sym = (m.get("symbol") or "").lower()
