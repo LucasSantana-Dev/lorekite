@@ -1,7 +1,7 @@
 """Language-aware chunkers. Each returns list[(start_line, end_line, text, symbol_name)].
 
 Keep chunks:
-- Python: one chunk per top-level def/class (via stdlib ast).
+- Python: top-level definitions and MCP tool dictionaries (via stdlib ast).
 - TS/JS: regex on top-level `export? (async )?(function|class|const NAME =)` blocks, brace-matched.
 - Shell: regex on `NAME() {` blocks through closing `^}`.
 - Config / others: fall back to markdown-style word-count windows.
@@ -19,23 +19,54 @@ MAX_CHUNK_LINES = 250
 MIN_CHUNK_CHARS = 40
 
 
+def _tool_binding(node: ast.stmt) -> str | None:
+    """Recognize named MCP tool dictionaries without executing the module."""
+    if isinstance(node, ast.Assign) and len(node.targets) == 1:
+        target = node.targets[0]
+    elif isinstance(node, ast.AnnAssign):
+        target = node.target
+    else:
+        return None
+    if not isinstance(target, ast.Name) or not isinstance(node.value, ast.Dict):
+        return None
+    keys = {key.value for key in node.value.keys if isinstance(key, ast.Constant)}
+    return target.id if {"name", "description", "inputSchema"} <= keys else None
+
+
 def chunk_python(text: str) -> List[Chunk]:
-    lines = text.splitlines()
+    # Match Python line numbering even inside strings containing form feeds.
+    lines = re.split(r"\r\n?|\n", text)
     try:
         tree = ast.parse(text)
     except SyntaxError:
         return chunk_fallback(text)
     chunks: List[Chunk] = []
+    has_definition = False
     for node in tree.body:
+        start = node.lineno
+        end = node.end_lineno or start
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            start = getattr(node, "lineno", 1)
-            end = getattr(node, "end_lineno", start)
-            body = "\n".join(lines[start - 1 : end])
-            if len(body) >= MIN_CHUNK_CHARS:
-                chunks.append((start, end, body[:8000], node.name))
-    if not chunks:
-        return chunk_fallback(text)
-    return chunks
+            name = node.name
+            body = "\n".join(lines[start - 1:end])
+            if len(body) < MIN_CHUNK_CHARS:
+                continue
+            has_definition = True
+        else:
+            name = _tool_binding(node)
+            if not name:
+                continue
+            # AST columns are UTF-8 byte offsets. Exclude adjacent statements.
+            end = min(end, start + MAX_CHUNK_LINES - 1)
+            parts = lines[start - 1:end]
+            if end == node.end_lineno:
+                parts[-1] = parts[-1].encode()[:node.end_col_offset].decode()
+            parts[0] = parts[0].encode()[node.col_offset:].decode()
+            body = "\n".join(parts)
+            if len(body) < MIN_CHUNK_CHARS:
+                continue
+        chunks.append((start, end, body[:8000], name))
+    # Preserve other top-level content in modules that used whole-file fallback.
+    return chunks if has_definition else chunk_fallback(text)
 
 
 _TS_DECL = re.compile(
