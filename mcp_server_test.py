@@ -101,6 +101,9 @@ async def notify(payload):
         repo.mkdir()
         module = repo / "service.py"
         module.write_text(source)
+        command = "fleet drain --keep-cache"
+        guide = repo / "README.md"
+        guide.write_text("# Harbor\n" + "Background " * 75 + "\n`" + command + "`\n")
         db = root / "index.sqlite"
         config = root / "sources.yaml"
         config.write_text(json.dumps({"repos": [str(repo)]}))
@@ -125,6 +128,22 @@ class SentenceTransformer:
                                   "--scope", scope, "--scope-repo", "harbor"))
 
         run("indexer.py")
+        args = (command, "--fast", "--scope-repo", "harbor", "--top", "1")
+        hit, = json.loads(run("query.py", *args, "--format", "json", "--snippet", "80"))
+        assert command in hit["text"] and len(hit["text"]) <= 80
+        assert hit["path"] == str(guide) and hit["start_line"] <= 3 <= hit["end_line"]
+        cite = f"{guide}:{hit['start_line']}-{hit['end_line']}"
+        assert command in run("query.py", *args)
+        assert "Background " * 75 in run("query.py", *args, "--full")
+        assert not json.loads(run("query.py", *args, "--scope-repo", "elsewhere", "--format", "json"))
+        request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                   "params": {"name": "rag_query", "arguments": {
+                       "query": command, "scope_repos": ["harbor"], "top": 1, "rerank": False}}}
+        response = subprocess.check_output([sys.executable, str(HERE / "mcp_server.py")],
+                                           input=json.dumps(request) + "\n", cwd=tmp,
+                                           env=env, text=True, timeout=30)
+        rendered = json.loads(response)["result"]["content"][0]["text"]
+        assert cite in rendered and command in rendered
         hits = query("code")
         assert hits and "coastal rainfall" in hits[0]["text"], [h["symbol"] for h in hits]
         assert (hits[0]["path"], hits[0]["start_line"], hits[0]["end_line"]) == (str(module), 4, 8)

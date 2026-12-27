@@ -204,6 +204,46 @@ def _tokenize(text: str) -> list[str]:
     return out
 
 
+def _literal(query: str) -> tuple[str, bool]:
+    """Return a code phrase and whether it needs an inline-code opener."""
+    quoted = re.findall(r"`([^`\n]+)`", query)
+    phrase = (quoted[0] if len(quoted) == 1 else query).strip()
+    if not 3 <= len(phrase) <= 256 or "\n" in phrase or " " not in phrase:
+        return "", False
+    if len(quoted) == 1 or re.search(r" --?\w|[!=<>]=|[()]|^\./", phrase):
+        return phrase, False
+    # A bare command prefix is ambiguous. Require Markdown evidence.
+    if re.fullmatch(r"[\w.-]+(?: [\w./-]+)+", phrase):
+        return phrase, True
+    return "", False
+
+
+def _phrase_pattern(phrase: str) -> re.Pattern:
+    return re.compile(r"(?<![\w.-])" + re.escape(phrase) + r"(?![\w.-])")
+
+
+def snippet(text: str, query: str, limit: int) -> str:
+    """Window within the cited chunk, budgeting both omission markers."""
+    if len(text) <= limit:
+        return text
+    if limit <= 1:
+        return "…" if limit == 1 else ""
+    phrase = _literal(query)[0] or query.strip()
+    exact = _phrase_pattern(phrase).search(text) if phrase and len(phrase) <= 256 else None
+    pos = exact.start() if exact else -1
+    if pos < 0:
+        terms = {s.lower() for s in _TOKEN_RE.findall(query) if len(s) >= 4}
+        match = max((m for m in _TOKEN_RE.finditer(text) if m.group().lower() in terms),
+                    key=lambda m: len(m.group()), default=None)
+        pos, phrase = (match.start(), match.group()) if match else (0, "")
+    if pos + len(phrase) <= limit - 1:
+        return text[:limit - 1] + "…"
+    start = max(0, pos - max(0, (limit - 2 - len(phrase)) // 2))
+    if start + limit - 1 >= len(text):
+        return "…" + text[-(limit - 1):]
+    return "…" + text[start:start + limit - 2] + "…"
+
+
 def _symbol_lookups(query: str) -> set[str]:
     """Reserve the definition bonus for identifiers and explicit lookups."""
     query = query.strip()
@@ -481,6 +521,16 @@ def _fuse(
                     decay = 1.0 - (ref - mt) / RECENCY_HALF_SECONDS
                     if decay > 0:
                         rrf[int(i)] = rrf.get(int(i), 0.0) + RAG_RECENCY_WEIGHT * decay / (RRF_K + 1)
+        # Literal hits may fall outside both fusion windows. Rank them as
+        # a group above nonmatches, retaining fused order inside each group.
+        phrase, inline = _literal(query)
+        if phrase:
+            needle = ("`" if inline else "") + phrase
+            pattern = _phrase_pattern(needle)
+            tier = max(rrf.values(), default=0.0) + 1.0 / (RRF_K + 1)
+            for i, m in enumerate(meta):
+                if needle in m["text"] and pattern.search(m["text"]):
+                    rrf[i] = rrf.get(i, 0.0) + tier
         cos_scores_for_ranking = rrf
     else:
         # Cosine-only: rank by cosine similarity

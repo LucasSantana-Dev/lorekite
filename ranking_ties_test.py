@@ -49,6 +49,44 @@ class RankingTies(unittest.TestCase):
                 backward = search("backward.sqlite", reversed(rows))
                 self.assertEqual(forward, backward)
                 return forward
+    def test_literal_lookup(self):
+        for query, literal in [
+            ("forge reset --keep-keys", "forge reset --keep-keys"),
+            ("Where is `kit sync --force-local` documented?", "kit sync --force-local"),
+            ("count(tasks) >= 3", "count(tasks) >= 3"),
+            ("forge reset project", "`forge reset project`"),
+            ("forge reset", "`forge reset project`"),
+        ]:
+            with self.subTest(query=query):
+                docs = [("guide", " ".join(query.replace("`", "").split()[::-1]), 1),
+                        ("target", "intro " * 140 + literal, .2),
+                        ("a", "lake", .6), ("b", "hill", .5)]
+                self.assertEqual(self.compare_orders(docs, query)[0][0], "target")
+                self.assertEqual(self.compare_orders(docs, query, hybrid=False)[0][0], "guide")
+
+    def test_literal_boundary(self):
+        docs = [("guide", "deploy instructions dry run", 1),
+                ("wrong", "intro " * 140 + "deploy --dry-runner", .2), ("a", "lake", .1), ("b", "hill", .1)]
+        self.assertEqual(self.compare_orders(docs, "deploy --dry-run")[0][0], "guide")
+
+    def test_snippet(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(sys.modules), patch.dict(
+            os.environ, {"RAG_HOME": tmp, "RAG_CLIENT": "none"}, clear=True
+        ):
+            import retrieval
+        for query, literal in [
+            ("count(tasks) >= 3", "count(tasks) >= 3"),
+            ("Qual a condição de duplicidade de namespaces?", "if len(namespaces) > 1:"),
+            ("Where is `kit sync --force-local` documented?", "kit sync --force-local"),
+        ]:
+            text = "prévia " * 130 + literal + " 🐈" * 150
+            snippet = retrieval.snippet(text, query, 90)
+            self.assertIn(literal, snippet)
+            self.assertLessEqual(len(snippet), 90)
+            self.assertIn(snippet.strip("…"), text)
+        self.assertEqual(retrieval.snippet("abcdef", "absent", 4), "abc…")
+        self.assertEqual(retrieval.snippet("abcdef", "anything", 0), "")
+
 
     def test_symbol_intent(self):
         # The guide wins both signals. Only a lookup should prefer the definition.

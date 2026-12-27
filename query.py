@@ -94,7 +94,7 @@ def main() -> int:
         for r in results:
             t = r.get("text", "")
             if len(t) > args.snippet:
-                r["text"] = t[:args.snippet] + "…"
+                r["text"] = retrieval.snippet(t, args.query, args.snippet)
 
     if args.format == "json":
         print(json.dumps(results, indent=2))
@@ -112,8 +112,8 @@ def main() -> int:
         print(
             f"#{r['rank']}  rrf={r['rrf']} cos={r['cos']} bm={r['bm25']}  [{tag}]  {r['path']}:{r['start_line']}-{r['end_line']}"
         )
-        snippet = r["text"][:400].replace("\n", " ")
-        print(f"   {snippet}{'…' if len(r['text']) > 400 else ''}")
+        snippet = r["text"].replace("\n", " ")
+        print(f"   {snippet}")
         print()
     return 0
 
