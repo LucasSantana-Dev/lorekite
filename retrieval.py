@@ -4,6 +4,7 @@ Loaded once per process (sqlite read + tokenize) and cached by scope signature.
 """
 from __future__ import annotations
 
+import atexit
 import os
 import re
 import sqlite3
@@ -46,19 +47,72 @@ _loader_lock = threading.Lock()
 _cache: dict[tuple, tuple[tuple, tuple[list[dict], np.ndarray, BM25Okapi]]] = {}
 
 
+# data_version values are comparable only on the same connection. Each new
+# observer gets a unique token, including after an error or file replacement.
+_observer_lock = threading.Lock()
+_observers: dict[Path, tuple[tuple, object, sqlite3.Connection]] = {}
+
+
+def _forget(db: Path) -> None:
+    entry = _observers.pop(db, None)
+    if entry:
+        entry[2].close()
+
+
+def _close_observers() -> None:
+    with _observer_lock:
+        for db in list(_observers):
+            _forget(db)
+
+
+atexit.register(_close_observers)
+
+
+def _before_fork() -> None:
+    # Keep the lock until fork so no other thread can reopen a handle.
+    _observer_lock.acquire()
+    for db in list(_observers):
+        _forget(db)
+
+
+def _after_fork() -> None:
+    global _loader_lock
+    _loader_lock = threading.Lock()
+    _observer_lock.release()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(before=_before_fork, after_in_parent=_observer_lock.release,
+                        after_in_child=_after_fork)
+
+
+def _open_reader(db: Path) -> sqlite3.Connection:
+    return sqlite3.connect(db.absolute().as_uri() + "?mode=ro", uri=True, timeout=10,
+                           check_same_thread=False, isolation_level=None)
+
+
 def _db_stamp(db: Path) -> tuple:
-    # A committed edit may live entirely in the WAL while another reader is
-    # open. Ignore empty sidecars created by reads. Only absence is benign.
-    try:
-        main = db.stat()
-    except FileNotFoundError:
-        return ()
-    try:
-        wal = Path(f"{db}-wal").stat()
-    except FileNotFoundError:
-        wal = None
-    return (main.st_dev, main.st_ino, main.st_mtime_ns, main.st_size,
-            (wal.st_ino, wal.st_mtime_ns, wal.st_size) if wal and wal.st_size else ())
+    # WAL frames can be visible on disk before SQLite publishes a commit.
+    # Poll through a serialized, autocommit observer with no retained cursor.
+    db = db.absolute()
+    with _observer_lock:
+        try:
+            st = db.stat()
+            identity = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+            entry = _observers.get(db)
+            if entry is None or entry[0] != identity:
+                _forget(db)
+                entry = _observers[db] = (identity, object(), _open_reader(db))
+            _, token, conn = entry
+            with closing(conn.execute("PRAGMA data_version")) as cursor:
+                version, = cursor.fetchone()
+            return token, version
+        except FileNotFoundError:
+            _forget(db)
+            return ()
+        except (OSError, sqlite3.Error):
+            _forget(db)
+            raise
 
 
 # Reranker model. Override with RAG_RERANK_MODEL env var.
@@ -236,7 +290,7 @@ def _load_uncached(db: Path, scope_types: list[str] | None, scope_repos: list[st
     # delete/reinsert. SQLite row IDs depend on ingestion order.
     sql += " ORDER BY path, start_line, end_line, source_type, symbol, text"
     # A purged layer must never be recreated by a racing reader.
-    with closing(sqlite3.connect(db.absolute().as_uri() + "?mode=ro", uri=True, timeout=10)) as conn:
+    with closing(_open_reader(db)) as conn:
         rows = conn.execute(sql, params).fetchall()
     if not rows:
         empty_meta: list[dict] = []

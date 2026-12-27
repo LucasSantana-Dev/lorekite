@@ -110,7 +110,6 @@ indexer.index_files(conn_for, MODEL, indexer.iter_md_sources(), [])
 def test_wal_cache():
     from concurrent.futures import ThreadPoolExecutor
     from contextlib import closing
-    from unittest.mock import patch
 
     path = note(NOTES / "live.md", "oldmarker receipt policy for archiving all synthetic receipts every Friday")
 
@@ -149,6 +148,43 @@ def test_wal_cache():
         assert not hits()
         after = GEN_DB.stat()
         assert (before.st_mtime_ns, before.st_size) == (after.st_mtime_ns, after.st_size)
+
+
+def test_wal_visible_before_commit():
+    path = note(NOTES / "commit.md", "oldmarker receipt policy for archiving all synthetic receipts every Friday")
+    indexer.index_files(conn_for, MODEL, [("memory", path)], [str(path)])
+    writer = conn_for(GEN_DB)
+    wal = Path(f"{GEN_DB}-wal")
+    stat = Path.stat
+
+    def hits():
+        return "".join(r["text"] for r in retrieval.search("marker", top=20, scope_repos=["all"], rerank=False)
+                       if r["path"] == str(path))
+
+    assert "oldmarker" in hits()
+    for sql, old, new in (("UPDATE chunks SET text='newmarker'", "oldmarker", "newmarker"),
+                          ("DELETE FROM chunks", "newmarker", "")):
+        writer.execute(sql + " WHERE path=?", (str(path),))
+        # Simulate the WAL frames already on disk before SQLite publishes
+        # the commit. The observed WAL attributes stay identical across it.
+        visible = list(wal.stat())
+        visible[6] += 4096  # simulate the new file size during the pre-commit window
+        future = os.stat_result(visible)
+        with patch.object(Path, "stat", lambda p, **kw: future if p == wal else stat(p, **kw)):
+            retrieval._cache.clear()  # force a snapshot in the pre-commit window
+            assert old in hits()
+            writer.commit()
+            for _ in range(10):
+                assert hits() == new
+    with patch.object(retrieval, "_load_uncached", wraps=retrieval._load_uncached) as load:
+        for _ in range(50):
+            assert not hits()
+        load.assert_not_called()
+    # No observer may pin WAL frames or reuse a generation on reconnect.
+    stamp = retrieval._db_stamp(GEN_DB)
+    assert writer.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone() == (0, 0, 0)
+    retrieval._close_observers()
+    assert retrieval._db_stamp(GEN_DB)[0] is not stamp[0]
 
 
 def test_replace_cache():
@@ -482,13 +518,14 @@ if __name__ == "__main__":
              "test_frontmatter_variants_fail_closed", "test_roots_and_db_validation",
              "test_case_insensitive_roots", "test_symlinked_glob_layer_move", "test_orphan_client_index_detected",
              "test_markdown_globs_with_directory_prefixes", "test_repo_scope_adapters", "test_rerank_adapters",
-             "test_wal_cache", "test_replace_cache"]
+             "test_wal_cache", "test_wal_visible_before_commit", "test_replace_cache"]
     try:
         for name in order:
             globals()[name]()
             print(f"ok  {name}")
     finally:
         os.chdir(Path(__file__).resolve().parent)
+        retrieval._close_observers()
         for c in CONNS.values():
             c.close()
         shutil.rmtree(TMP, ignore_errors=True)
