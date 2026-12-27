@@ -1,6 +1,6 @@
 {
   "name": "sqlrecall",
-  "description": "sqlrecall: local agent memory and code recall for Claude Code.",
+  "description": "LoreKite provides local agent memory and code recall for Claude Code.",
   "owner": {
     "name": "Lucas Santana"
   },
@@ -8,7 +8,7 @@
     {
       "name": "sqlrecall",
       "source": "./",
-      "description": "Local agent memory and code recall in one SQLite file, wired into Claude Code."
+      "description": "LoreKite provides local agent memory and code recall in one SQLite file, wired into Claude Code."
     }
   ]
 }

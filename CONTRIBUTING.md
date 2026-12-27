@@ -1,4 +1,4 @@
-# Contributing to sqlrecall
+# Contributing to LoreKite
 
 Thanks for considering a contribution. Issues and PRs are welcome; the ones
 we want most right now:
@@ -16,8 +16,8 @@ git clone https://github.com/LucasSantana-Dev/sqlrecall && cd sqlrecall
 python3 -m venv venv && venv/bin/pip install -e .
 
 cp sources.yaml.example sources.yaml   # works as-is: indexes this repo
-venv/bin/sqlrecall-build
-venv/bin/sqlrecall-query "how does rerank policy work"
+venv/bin/lorekite-build
+venv/bin/lorekite-query "how does rerank policy work"
 ```
 
 First build downloads `intfloat/multilingual-e5-small` (~120MB); everything

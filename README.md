@@ -1,4 +1,4 @@
-# sqlrecall
+# LoreKite
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![GitHub stars](https://img.shields.io/github/stars/LucasSantana-Dev/sqlrecall?style=flat)](https://github.com/LucasSantana-Dev/sqlrecall/stargazers)
@@ -11,12 +11,10 @@ code instead of guessing.
 
 Pairs with session-memory tools like
 [ai-memory](https://github.com/akitaonrails/ai-memory): they remember what
-happened, sqlrecall finds what was written down.
+happened, LoreKite finds what was written down.
 
-> **Formerly `shelfmark`.** Renamed in 1.2.0. The `sqlrecall` package replaces
-> `shelfmark-rag`; the old `shelfmark-*` commands still work as aliases, and an
-> existing `~/.shelfmark` data dir is picked up automatically when
-> `~/.sqlrecall` does not exist.
+**Upgrading from SQLRecall?** See [Migration](#migration) before installing.
+The repository and integration IDs still use `sqlrecall`.
 
 **[Why this exists](#why-this-exists)** · **[Quickstart](#quickstart)** ·
 **[MCP server](#mcp-server-agent-integration)** ·
@@ -27,11 +25,11 @@ happened, sqlrecall finds what was written down.
 
 Agent harnesses accumulate knowledge: memory notes, ADRs, plans, standards,
 handoffs, and the code itself. The useful answer to most questions is already
-written down somewhere. sqlrecall indexes all of it into one local SQLite file
+written down somewhere. LoreKite indexes all of it into one local SQLite file
 and answers "what did we decide about X / where did we handle Y" in a single
 query, with `path:line` citations.
 
-sqlrecall is the retrieval engine that came out of a year of running AI coding
+LoreKite is the retrieval engine that came out of a year of running AI coding
 agents daily — most recently distilled from
 [forgekit](https://github.com/LucasSantana-Dev/forgekit), an AI dev toolkit for
 coding agents. Every design choice below was forced by a real failure mode in
@@ -58,14 +56,14 @@ Design choices that fell out of a year of measured iteration (see
 
 ## Quickstart
 
-Use Git and Python 3.10+ in a POSIX shell. Install the pinned 1.2.0
-source in a virtual environment and activate it in each new shell.
+Use Git and Python 3.10+ in a POSIX shell. Install the pinned LoreKite 1.2.0
+source in a fresh virtual environment and activate it in each new shell.
 
 ```bash
-python3 -m venv "$HOME/.venvs/sqlrecall"
-. "$HOME/.venvs/sqlrecall/bin/activate"
-python -m pip install "git+https://github.com/LucasSantana-Dev/sqlrecall.git@92c4a16781a3cad0af579016f5805d0d93a8d030"
-sqlrecall-build --help
+python3 -m venv "$HOME/.venvs/lorekite"
+. "$HOME/.venvs/lorekite/bin/activate"
+python -m pip install "git+https://github.com/LucasSantana-Dev/sqlrecall.git@57502440f4021218fd7cc15e2b2f4bdd6a197444"
+lorekite-build --help
 ```
 
 The help command creates `~/.sqlrecall/sources.yaml` if missing (or uses
@@ -74,8 +72,8 @@ Installation and the first download of `intfloat/multilingual-e5-small`
 require network access. Use `--fast` to skip the optional reranker download.
 
 ```bash
-sqlrecall-build
-sqlrecall-query --fast "how do we handle retry timeouts"
+lorekite-build
+lorekite-query --fast "how do we handle retry timeouts"
 ```
 
 <details>
@@ -85,18 +83,40 @@ sqlrecall-query --fast "how do we handle retry timeouts"
 git clone https://github.com/LucasSantana-Dev/sqlrecall && cd sqlrecall
 python3 -m venv venv && venv/bin/pip install -e .
 
-venv/bin/sqlrecall-build
-venv/bin/sqlrecall-query "how do we handle retry timeouts"
+venv/bin/lorekite-build
+venv/bin/lorekite-query "how do we handle retry timeouts"
 ```
 
 </details>
+
+## Migration
+
+LoreKite 1.2.0 uses the distribution name `lorekite`. Install in a fresh
+environment. The `sqlrecall` and `shelfmark-rag` distributions share Python
+modules and scripts with LoreKite, so installing them together can overwrite
+files. Point any absolute client paths at the new environment, then restart
+your clients. Keep the previous environment for rollback.
+
+- Use `lorekite-build`, `lorekite-query`, `lorekite-mcp`, `lorekite-purge`,
+  `lorekite-hook` and `lorekite-autohook`. All six `sqlrecall-*` equivalents
+  remain available, along with `shelfmark-build`, `shelfmark-query`,
+  `shelfmark-mcp` and `shelfmark-purge`.
+- Keep existing Python imports, `RAG_*`, `SQLRECALL_*` and
+  `CLAUDE_RAG_AUTORECALL` settings. The data directory remains
+  `~/.sqlrecall`, falling back to `~/.shelfmark` if only that directory exists.
+  Keep `sources.yaml`, `clients.json` and indexes in place. The rename needs
+  no rebuild. For indexes predating Python tool discovery, run
+  `lorekite-build --incremental path/to/affected.py` for affected files.
+- Keep the `sqlrecall` plugin, marketplace and MCP identifiers. Existing
+  hooks and MCP configurations use compatible aliases. Register the server
+  only once.
 
 ## Claude Code plugin
 
 One install wires the MCP server, auto-recall, reindex on write, and session
 capture with handoffs. Follow the [Quickstart](#quickstart) first, then
 launch Claude Code from the activated shell so the plugin can find the
-`sqlrecall-*` commands.
+`sqlrecall-*` aliases installed by LoreKite.
 
 ```
 /plugin install sqlrecall --marketplace LucasSantana-Dev/sqlrecall
@@ -116,16 +136,16 @@ Without the plugin, register the server yourself:
 {
   "mcpServers": {
     "sqlrecall": {
-      "command": "sqlrecall-mcp"
+      "command": "lorekite-mcp"
     }
   }
 }
 ```
 
 If your client runs outside the activated shell, use the absolute path
-printed by `command -v sqlrecall-mcp` as the `command` value.
+printed by `command -v lorekite-mcp` as the `command` value.
 
-Two tools:
+The two search tools are listed below. The three handoff tools are covered in [Session capture and handoffs](#session-capture-and-handoffs).
 
 - `rag_query` — full-corpus hybrid search (code, docs, commits, notes).
   Auto-scopes to the repo your agent is working in.
@@ -134,7 +154,7 @@ Two tools:
   `RAG_KNOWLEDGE_SCOPE`). Never reranked, by measurement.
 
 `examples/claude-code/recall-hooks.json` wires the full loop with one
-command, `sqlrecall-autohook`, that runs the same on macOS, Linux and Windows:
+command, `sqlrecall-autohook` (an alias of `lorekite-autohook`), that runs the same on macOS, Linux and Windows:
 auto-recall on every prompt (`recall`, UserPromptSubmit), incremental reindex
 when the agent writes a file that matches `sources.yaml` (`reindex`,
 PostToolUse), and drift reindex plus the weekly report at session start
@@ -150,7 +170,7 @@ did and passes a baton to the next session in the same project, across
 harnesses (start in Claude Code, continue in Codex or OpenCode):
 
 ```bash
-sqlrecall-hook --agent claude-code --event session-start   # reads the hook JSON on stdin
+lorekite-hook --agent claude-code --event session-start   # reads the hook JSON on stdin
 ```
 
 - **Capture.** Prompts, tool calls (name, target, pass/fail, short output) and
@@ -176,7 +196,7 @@ Adapters: `examples/claude-code/capture-hooks.json` (merge into
 `examples/opencode/sqlrecall.ts` (plugin, not yet run against a live
 OpenCode). `SQLRECALL_CAPTURE=off` disables capture;
 `SQLRECALL_HANDOFF_ON_START=off` keeps capture but skips delivery.
-`sqlrecall-purge <client>` drops the client's memory store with its index.
+`lorekite-purge <client>` drops the client's memory store with its index.
 
 ## What gets indexed
 
@@ -194,7 +214,7 @@ Incremental reindex (`indexer.py --incremental <files>`) keeps writes cheap;
 ### With Claude Code's auto memory
 
 Claude Code already writes durable notes as one-fact markdown files with a
-`MEMORY.md` index. Let it keep writing them, and let sqlrecall search them
+`MEMORY.md` index. Let it keep writing them, and let LoreKite search them
 across every project:
 
 1. Point auto memory at one vault for all projects, in `~/.claude/settings.json`:
@@ -203,7 +223,7 @@ across every project:
    to break.
 2. Index that vault as memory in `sources.yaml`:
    `- {type: memory, glob: ~/notes/memory/**/*.md}`.
-3. Wire `sqlrecall-autohook reindex` (above) so notes Claude writes are
+3. Wire `lorekite-autohook reindex` (above) so notes Claude writes are
    searchable right away.
 
 Freshness for memory notes comes from the frontmatter `modified` stamp that
@@ -241,7 +261,7 @@ No cross-tool benchmark exists yet (see [Methodology & honest
 limitations](BENCHMARK.md#methodology--honest-limitations) — we'd genuinely
 like to see one run). Qualitative trade-offs, no fabricated numbers:
 
-| Option | When to pick sqlrecall instead | Why |
+| Option | When to pick LoreKite instead | Why |
 |---|---|---|
 | **mem0** (managed, cloud-first memory layer) | You want full local data ownership and cross-repo search | One SQLite file, zero setup, MCP native. mem0 adds a hosted service you may not need |
 | **Letta / MemGPT** (stateful agent framework) | You want a retriever, not a framework | Standalone tool that plugs into any MCP client; Letta expects you to adopt its agent runtime |
@@ -250,16 +270,16 @@ like to see one run). Qualitative trade-offs, no fabricated numbers:
 | **DIY LangChain + Chroma/Weaviate** | You want hybrid retrieval and an eval gate without wiring it yourself | Reranking, RRF fusion, and `eval/check.sh` regression gates ship in the box |
 | **Claude Code's built-in project memory** | You want hybrid (lexical + semantic) search across repos, not one workspace | File-based single-workspace memory has no ranking and no cross-repo scope |
 | **Chroma / Weaviate raw, or Pinecone** (no framework) | You want zero infrastructure to stand up | One SQLite file vs. a vector DB service + embedding pipeline + glue code |
-| **grep / ripgrep** | You need paraphrase recall, not just exact substrings | Lexical-only; sqlrecall fuses BM25 with embeddings so "retry timeout" also matches "backoff on failure" |
+| **grep / ripgrep** | You need paraphrase recall, not just exact substrings | Lexical-only; LoreKite fuses BM25 with embeddings so "retry timeout" also matches "backoff on failure" |
 
 Pick a hosted vector DB when you need multi-tenant scale across millions of
 documents — that's a different problem than agent recall over your own repos.
 
 Want to measure and improve retrieval ranking quality on your own pipeline,
 independent of any specific agent? [hitgate](https://github.com/LucasSantana-Dev/hitgate)
-provides label-free regression testing for hybrid retrievers. sqlrecall and
+provides label-free regression testing for hybrid retrievers. LoreKite and
 hitgate share a common hybrid-retrieval foundation (BM25 + embeddings + RRF)
-but serve complementary use cases: sqlrecall for zero-setup agent memory with
+but serve complementary use cases: LoreKite for zero-setup agent memory with
 MCP integration, hitgate for ranking evaluation and quality gates on any
 retriever you already have.
 
@@ -320,8 +340,8 @@ clients:
 To offboard a client, purge before removing it from `sources.yaml`:
 
 ```bash
-sqlrecall-purge acme --lexicon acme-terms.txt                       # dry run: what would go
-sqlrecall-purge acme --apply --archive age1... --lexicon acme-terms.txt
+lorekite-purge acme --lexicon acme-terms.txt                       # dry run: what would go
+lorekite-purge acme --apply --archive age1... --lexicon acme-terms.txt
 ```
 
 The purge streams the client's index, its backups and its query-log rows into
@@ -339,7 +359,7 @@ Source files are never touched.
 
 Issues and PRs welcome — especially a real cross-tool benchmark (see [How it
 compares](#how-it-compares)), support for more embedding models, or
-non-Claude MCP client examples. If sqlrecall saves your agent a guess, a star
+non-Claude MCP client examples. If LoreKite saves your agent a guess, a star
 helps others find it.
 
 ## License

@@ -160,8 +160,11 @@ def negotiate_version(requested: object) -> str:
 
 def server_version() -> str:
     try:
-        from importlib.metadata import version
-        return version("sqlrecall")
+        from importlib.metadata import PackageNotFoundError, version
+        try:
+            return version("lorekite")
+        except PackageNotFoundError:
+            return version("sqlrecall")
     except Exception:  # noqa: BLE001 - running from a checkout without install
         return "0+local"
 
@@ -277,7 +280,7 @@ def main() -> int:
                 result={
                     "protocolVersion": negotiate_version(params.get("protocolVersion")),
                     "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "sqlrecall", "version": server_version()},
+                    "serverInfo": {"name": "sqlrecall", "title": "LoreKite", "version": server_version()},
                 },
             )
         elif method == "notifications/initialized":

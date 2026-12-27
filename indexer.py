@@ -536,7 +536,7 @@ def check_orphans() -> None:
         # root files routed to GENERAL on this very build. Fail closed.
         names = ", ".join(str(o) for o in orphans)
         raise SystemExit(
-            f"sqlrecall: orphan client index {names}: its client is no longer in sources.yaml. "
+            f"LoreKite: orphan client index {names}: its client is no longer in sources.yaml. "
             "Re-add the client, or archive/remove the file (and its sources globs) before rebuilding."
         )
 
@@ -737,7 +737,7 @@ def main() -> int:
         with explain_embedding_policy():
             model = SentenceTransformer(MODEL_NAME)
     except EmbeddingPolicyError as exc:
-        print(f"sqlrecall: {exc}", file=sys.stderr)
+        print(f"LoreKite: {exc}", file=sys.stderr)
         return 1
     conns: dict[Path, sqlite3.Connection] = {}
 

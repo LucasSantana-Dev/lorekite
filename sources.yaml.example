@@ -1,4 +1,4 @@
-# sqlrecall corpus configuration.
+# LoreKite corpus configuration.
 # Copy to $RAG_HOME/sources.yaml (default ~/.sqlrecall/sources.yaml) and edit.
 # ~ and $VARS are expanded in every path.
 
