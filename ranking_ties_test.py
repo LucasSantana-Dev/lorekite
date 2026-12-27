@@ -1,0 +1,89 @@
+"""Offline search contract for a fixed SQLite corpus in opposite insertion orders."""
+import os
+import sqlite3
+import sys
+import tempfile
+import unittest
+from contextlib import closing
+from pathlib import Path
+from unittest.mock import patch
+
+import numpy as np
+
+
+class RankingTies(unittest.TestCase):
+    def compare_orders(self, rows, query="quartz", hybrid=True):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sources = root / "sources.yaml"
+            sources.write_text("repos: []\n")
+            env = dict(RAG_HOME=tmp, RAG_SOURCES=str(sources), RAG_DB=str(root / "index.sqlite"),
+                       RAG_CLIENT="none", RAG_QLOG="off", RAG_HYBRID=str(int(hybrid)))
+            with patch.dict(os.environ, env, clear=True), patch.dict(sys.modules):
+                for module in ("config", "indexer", "retrieval"):
+                    sys.modules.pop(module, None)
+                import indexer
+                import retrieval
+
+                def search(name, docs):
+                    db = root / name
+                    with closing(sqlite3.connect(db)) as conn:
+                        conn.executescript(indexer.SCHEMA)
+                        for path, text, cosine in docs:
+                            vec = np.zeros(retrieval.DIM, dtype=np.float32)
+                            vec[:2] = cosine, np.sqrt(1 - cosine**2)
+                            conn.execute("""INSERT INTO chunks
+                                (source_type, repo, path, start_line, end_line, text, file_sha, mtime, embedding)
+                                VALUES ('adrs', 'demo', ?, 1, 1, ?, 'fixture', 1, ?)""",
+                                         (path, text, vec.tobytes()))
+                        conn.commit()
+                    with patch.object(retrieval, "query_dbs", return_value=[db]), \
+                         patch.object(retrieval, "_get_model") as model:
+                        model.return_value.encode.return_value = np.eye(1, retrieval.DIM, dtype=np.float32)
+                        hits = retrieval.search(query, scope_types=["adrs"], scope_repos=["all"], rerank=False)
+                    return [(h["path"], h["rrf"], h["bm25"]) for h in hits]
+
+                forward = search("forward.sqlite", rows)
+                backward = search("backward.sqlite", reversed(rows))
+                self.assertEqual(forward, backward)
+                return forward
+
+    def test_no_lexical_matches(self):
+        hits = self.compare_orders([("z", "storage", 1), ("a", "policy", 0)])
+        self.assertEqual([h[2] for h in hits], [0, 0])
+        self.assertEqual(hits[0][0], "z")
+
+    def test_positive_lexical_tie(self):
+        hits = self.compare_orders([("z", "quartz", 1), ("a", "quartz", .8),
+                                    ("b", "wood", .6), ("c", "iron", .4), ("d", "lime", 0)])
+        self.assertEqual(hits[0][0], "z")
+        self.assertGreater(hits[0][2], 0)
+        self.assertEqual(hits[0][2], hits[1][2])
+
+    def test_tie_across_fusion_window(self):
+        rows = [(f"doc-{i:03}", "storage", i / 100) for i in range(101)]
+        hits = self.compare_orders(rows)
+        self.assertEqual([h[0] for h in hits], [f"doc-{i:03}" for i in range(100, 95, -1)])
+
+    def test_cosine_tie(self):
+        hits = self.compare_orders([("a", "storage", 1), ("z", "quartz", 1), ("b", "wood", 0)])
+        self.assertEqual(hits[0][0], "z")
+
+    def test_both_tied(self):
+        for hybrid in (True, False):
+            with self.subTest(hybrid=hybrid):
+                self.compare_orders([("z", "storage", 1), ("a", "storage", 1)], hybrid=hybrid)
+
+    def test_distinct_scores_keep_weighted_ranks(self):
+        docs = [("a", "quartz " * 5, .8), ("b", "wood " * 4, 1),
+                ("c", "iron " * 3, .6), ("d", "lime " * 2, .4), ("e", "glass", 0)]
+        hits = self.compare_orders(docs, "quartz wood iron lime glass")
+        self.assertEqual(len({h[2] for h in hits}), 5)
+        self.assertEqual(hits[0][:2], ("a", round(1 / 62 + 1.5 / 61, 4)))
+        self.assertEqual(hits[1][:2], ("b", round(1 / 61 + 1.5 / 62, 4)))
+        # A genuine change in lexical evidence should still change the winner.
+        self.assertEqual(self.compare_orders(docs, "wood iron lime glass")[0][0], "b")
+
+
+if __name__ == "__main__":
+    unittest.main()
