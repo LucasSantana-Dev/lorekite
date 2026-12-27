@@ -56,13 +56,13 @@ Design choices that fell out of a year of measured iteration (see
 
 ## Quickstart
 
-Use Git and Python 3.10+ in a POSIX shell. From a checkout of this LoreKite
-revision, install into a fresh virtual environment and activate it in each new shell.
+Use Git and Python 3.10+ in a POSIX shell. Install the pinned LoreKite 1.2.0
+source in a fresh virtual environment and activate it in each new shell.
 
 ```bash
 python3 -m venv "$HOME/.venvs/lorekite"
 . "$HOME/.venvs/lorekite/bin/activate"
-python -m pip install .
+python -m pip install "git+https://github.com/LucasSantana-Dev/sqlrecall.git@57502440f4021218fd7cc15e2b2f4bdd6a197444"
 lorekite-build --help
 ```
 
