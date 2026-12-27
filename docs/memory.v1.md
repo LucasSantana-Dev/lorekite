@@ -76,8 +76,11 @@ validate_record(new)  # also accepts records from other storage
 Call the parser only for candidate notes. Plain text and valid unversioned
 frontmatter return `None`. Malformed frontmatter and unknown schema versions
 raise `MemoryErrorV1`, a `ValueError`. Use exact opening and closing `---`
-lines with LF or CRLF. CRLF becomes LF, including in the body. The header
-excluding delimiters is limited to 8192 bytes and five YAML node levels.
+lines with LF or CRLF. The closing delimiter can also end at EOF. This
+leaves an empty body, valid for legacy notes and rejected for `memory.v1`.
+CRLF becomes LF before byte counts. For every candidate, the header excluding
+delimiters is limited to 8192 bytes and five YAML node levels. Only a declared
+`memory.v1` record has its body read and checked against the 4096-byte limit.
 Duplicate keys, tags, anchors, aliases and merges are rejected. Quote YAML
 boolean-like and numeric strings. The validator returns its input without
 mutation. Revalidate after edits.

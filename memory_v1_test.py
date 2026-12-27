@@ -31,6 +31,25 @@ class MemoryContract(TestCase):
         self.reject("memory.v1", "memory.v2")
         self.reject("schema: memory.v1", "schema: 1")
 
+    def test_legacy_body_and_eof(self):
+        for newline in ("\n", "\r\n"):
+            header = newline.join(["---", "title: old", "---"])
+            for suffix in ("", newline + "a" * 25000, newline + "schema: memory.v2"):
+                with self.subTest(newline=newline, size=len(suffix)):
+                    self.assertIsNone(parse_markdown(header + suffix))
+            with self.assertRaises(MemoryErrorV1):
+                parse_markdown(header + "suffix")
+
+    def test_version_before_body_limit(self):
+        header = note("current").split("\n---\n")[0] + "\n---"
+        for suffix in ("", "\n" + "a" * 25000, "\n" + "é" * 2049):
+            with self.assertRaisesRegex(MemoryErrorV1, "body"):
+                parse_markdown(header + suffix)
+        for suffix in ("", "\n" + "a" * 25000):
+            with self.assertRaisesRegex(MemoryErrorV1, "schema"):
+                parse_markdown(header.replace("memory.v1", "memory.v2") + suffix)
+        self.assertEqual(parse_markdown(header + "\r\n" + "a\r\n" * 2048)["body"], "a\n" * 2048)
+
     def reject(self, old, new):
         self.assertIn(old, note("current"))
         with self.assertRaises(MemoryErrorV1, msg=new[:60]):

@@ -148,12 +148,12 @@ def parse_markdown(text: str) -> dict | None:
         raise MemoryErrorV1("expected Markdown text")
     if not text.startswith(("---\n", "---\r\n")):
         return None
-    if len(text) > 2 * (8192 + 4096) + 10:
-        raise MemoryErrorV1("oversized Markdown note")
-    note = text.replace("\r\n", "\n")
-    header, divider, body = note[4:].partition("\n---\n")
-    if not divider:
-        raise MemoryErrorV1("missing closing delimiter")
+    # Each normalized LF may consume two input characters. Bound the scan
+    # without slicing the body or treating the scan boundary as EOF.
+    match = re.match(r"---\r?\n(.{0,16384}?)\r?\n---(?:\r?\n|\Z)", text, re.DOTALL)
+    if not match:
+        raise MemoryErrorV1("oversized frontmatter or missing closing delimiter")
+    header = match[1].replace("\r\n", "\n")
     _text(header, "frontmatter", 8192)
     try:
         fields = yaml.load(header, Loader=_Loader)
@@ -165,6 +165,11 @@ def parse_markdown(text: str) -> dict | None:
         raise MemoryErrorV1("expected frontmatter mapping")
     if "schema" not in fields:
         return None
+    if fields["schema"] != "memory.v1":
+        raise MemoryErrorV1("unsupported schema")
     if "body" in fields:
         raise MemoryErrorV1("body belongs after frontmatter")
+    if len(text) - match.end() > 2 * 4096:
+        raise MemoryErrorV1("oversized body")
+    body = text[match.end():].replace("\r\n", "\n")
     return validate_record(dict(fields, body=body))
