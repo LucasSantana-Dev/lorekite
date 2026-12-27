@@ -12,7 +12,7 @@ import numpy as np
 
 
 class RankingTies(unittest.TestCase):
-    def compare_orders(self, rows, query="quartz", hybrid=True):
+    def compare_orders(self, rows, query="quartz", hybrid=True, symbols=None):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             sources = root / "sources.yaml"
@@ -25,6 +25,8 @@ class RankingTies(unittest.TestCase):
                 import indexer
                 import retrieval
 
+                scope = "code" if symbols else "adrs"
+
                 def search(name, docs):
                     db = root / name
                     with closing(sqlite3.connect(db)) as conn:
@@ -33,20 +35,49 @@ class RankingTies(unittest.TestCase):
                             vec = np.zeros(retrieval.DIM, dtype=np.float32)
                             vec[:2] = cosine, np.sqrt(1 - cosine**2)
                             conn.execute("""INSERT INTO chunks
-                                (source_type, repo, path, start_line, end_line, text, file_sha, mtime, embedding)
-                                VALUES ('adrs', 'demo', ?, 1, 1, ?, 'fixture', 1, ?)""",
-                                         (path, text, vec.tobytes()))
+                                (source_type, repo, path, symbol, start_line, end_line, text, file_sha, mtime, embedding)
+                                VALUES (?, 'demo', ?, ?, 1, 1, ?, 'fixture', 1, ?)""",
+                                         (scope, path, (symbols or {}).get(path), text, vec.tobytes()))
                         conn.commit()
                     with patch.object(retrieval, "query_dbs", return_value=[db]), \
                          patch.object(retrieval, "_get_model") as model:
                         model.return_value.encode.return_value = np.eye(1, retrieval.DIM, dtype=np.float32)
-                        hits = retrieval.search(query, scope_types=["adrs"], scope_repos=["all"], rerank=False)
+                        hits = retrieval.search(query, scope_types=[scope], scope_repos=["all"], rerank=False)
                     return [(h["path"], h["rrf"], h["bm25"]) for h in hits]
 
                 forward = search("forward.sqlite", rows)
                 backward = search("backward.sqlite", reversed(rows))
                 self.assertEqual(forward, backward)
                 return forward
+
+    def test_symbol_intent(self):
+        # The guide wins both signals. Only a lookup should prefer the definition.
+        for name in ("rotate", "archive"):
+            docs = [("guide", f"{name} keys {name} keys {name} keys", 1),
+                    ("definition", f"def {name}(): return old_records", .4),
+                    ("a", "wood", .3), ("b", "iron", .2), ("c", "lime", .1)]
+            for query in (f"how do we {name} keys", f"{name.title()} keys safely"):
+                with self.subTest(query=query):
+                    control = self.compare_orders(docs, query, symbols={"definition": "unrelated"})
+                    hits = self.compare_orders(docs, query, symbols={"definition": name})
+                    self.assertEqual(control[0][0], "guide")
+                    scores = {path: bm for path, _, bm in hits}
+                    self.assertGreater(scores["guide"], scores["definition"])
+                    self.assertEqual(hits[0][0], "guide")
+            for query in (name, f"call {name}()", f"where is {name} defined",
+                          f"explain `{name}`", f"the {name} function", f"module.{name}",
+                          f"definition of {name}", f"function {name}"):
+                with self.subTest(query=query):
+                    hits = self.compare_orders(docs, query, symbols={"definition": name})
+                    self.assertEqual(hits[0][0], "definition")
+                    self.assertGreater(hits[0][1], 1 / 61 + 1.5 / 61)
+
+    def test_code_shaped_symbols_in_prose(self):
+        for name in ("rotate_keys", "rotateKeys"):
+            docs = [("guide", "keys", 1), ("definition", f"def {name}(): pass", .4)]
+            hits = self.compare_orders(docs, f"explain {name} behavior", symbols={"definition": name})
+            self.assertEqual(hits[0][0], "definition")
+            self.assertGreater(hits[0][1], 1 / 61 + 1.5 / 61)
 
     def test_no_lexical_matches(self):
         hits = self.compare_orders([("z", "storage", 1), ("a", "policy", 0)])
