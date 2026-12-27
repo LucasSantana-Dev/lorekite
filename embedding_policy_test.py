@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Simulate a blocked Windows model DLL without loading torch or changing policy."""
+"""Exercise query device selection and Windows loader errors without loading torch."""
 
 import json
 import os
@@ -91,7 +91,38 @@ def test_other_loader_error_not_mislabeled():
     assert "synthetic c10.dll loader failure" in json.loads(mcp.stdout)["error"]["message"]
 
 
+def test_query_cpu():
+    from unittest.mock import Mock, patch
+
+    with tempfile.TemporaryDirectory() as tmp:
+        sources = Path(tmp) / "sources.yaml"
+        sources.write_text("repos: []\n")
+        st = Mock()
+        with patch.dict(sys.modules, {"sentence_transformers": st, "huggingface_hub": Mock()}), \
+             patch.dict(os.environ, {"RAG_HOME": tmp, "RAG_SOURCES": str(sources)}, clear=True):
+            import retrieval
+
+            for setting, expected in [(None, {}), ("off", {}), ("on", {"device": "cpu"})]:
+                if setting is not None:
+                    os.environ["RAG_QUERY_CPU"] = setting
+                for fallback in (False, True):
+                    loader = st.SentenceTransformer = Mock()
+                    if fallback:
+                        loader.side_effect = [TypeError("embedding_dimension"), object()]
+                    with patch.object(retrieval, "_model", None):
+                        assert retrieval._get_model() is retrieval._get_model()
+                    assert loader.call_count == 1 + int(fallback)
+                    first = loader.call_args_list[0]
+                    assert first.args == (retrieval.MODEL_NAME,) and first.kwargs == expected, first
+                    if fallback:
+                        assert loader.call_args.kwargs == dict(expected, modules=[
+                            st.models.Transformer.return_value, st.models.Pooling.return_value,
+                            st.models.Normalize.return_value])
+
+
 if __name__ == "__main__":
+    test_query_cpu()
+    print("ok  query CPU selection and fallback")
     test_policy_error()
     print("ok  policy import and constructor failure")
     test_other_loader_error_not_mislabeled()

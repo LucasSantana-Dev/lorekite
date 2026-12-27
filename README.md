@@ -291,11 +291,19 @@ All optional — see `.env.example` for the full list. Highlights:
 |-----|---------|--------|
 | `RAG_HOME` | `~/.sqlrecall` | data dir (index, sources.yaml) |
 | `RAG_MODEL` / `RAG_DIM` | e5-small / 384 | embedding model |
+| `RAG_QUERY_CPU` | off | force CPU for query embeddings only |
 | `RAG_BM25_WEIGHT` | 1.5 | >1 favors lexical match |
 | `RAG_RERANK_AUTO` | on | rerank weak/ambiguous queries |
 | `RAG_CODE_RERANK` | off | bge-reranker-v2-m3 for code scopes (+4.9pp, ~2.2GB) |
 | `RAG_QLOG` | off | local query telemetry (powers `report.py`) |
 | `RAG_CLIENT` | from cwd | active client layer; `none` = general only |
+
+For short queries, try `RAG_QUERY_CPU=on lorekite-query --fast "retry policy"`
+and compare with the same command without the variable. On Apple Silicon,
+CPU dispatch can be faster for a single query but may use more resident
+memory. Device speed and numerical precision vary. Check your usual queries
+before adopting it. For MCP, set the variable before starting the server.
+Indexing and reranking keep their own device selection. No rebuild is needed.
 
 ### Client layers
 
