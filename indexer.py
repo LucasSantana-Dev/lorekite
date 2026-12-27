@@ -177,40 +177,19 @@ def iter_md_sources() -> list[tuple[str, Path]]:
     # file via symlinks; without this every such file would be indexed N×.
     seen_real: set[Path] = set()
     for stype, glob in SOURCES:
-        base = Path(glob.split("*", 1)[0])
-        if "**" in glob:
-            pattern = glob.split("/**/", 1)[1]
-            for p in base.rglob(pattern):
-                if p.is_file():
-                    rp = p.resolve()
-                    if rp not in seen_real:
-                        seen_real.add(rp)
-                        results.append((stype, p))
-        elif "*" in glob:
-            parent = Path(glob).parent
-            name_pat = Path(glob).name
-            if "*" in str(parent):
-                # Handle double-wildcard patterns like .../*/memory/*.md
-                # Extract everything after the first wildcard (e.g., /memory/*.md)
-                grandparent = Path(str(parent).split("*", 1)[0])
-                rest_pattern = glob.split("*", 1)[1].lstrip("/")
-                for sub in grandparent.glob("*"):
-                    if sub.is_dir():
-                        for p in sub.glob(rest_pattern):
-                            if p.is_file():
-                                rp = p.resolve()
-                                if rp not in seen_real:
-                                    seen_real.add(rp)
-                                    results.append((stype, p))
-            else:
-                for p in parent.glob(name_pat):
-                    if p.is_file():
-                        rp = p.resolve()
-                        if rp not in seen_real:
-                            seen_real.add(rp)
-                            results.append((stype, p))
+        path = Path(glob)
+        parts = path.parts
+        # Split at the first wildcard *component*, not the first wildcard
+        # character. A prefix like proj-* is part of the pattern, not a
+        # literal directory. Path.glob handles both * and recursive **.
+        first_wildcard = next((i for i, part in enumerate(parts) if "*" in part), None)
+        if first_wildcard is None:
+            candidates = (path,)
         else:
-            p = Path(glob)
+            base = Path(*parts[:first_wildcard])
+            pattern = str(Path(*parts[first_wildcard:]))
+            candidates = base.glob(pattern)
+        for p in candidates:
             if p.is_file():
                 rp = p.resolve()
                 if rp not in seen_real:

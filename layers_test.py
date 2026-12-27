@@ -242,6 +242,34 @@ def test_orphan_client_index_detected():
             f.unlink()
 
 
+def test_markdown_globs_with_directory_prefixes():
+    # A directory component such as proj-* must retain its literal prefix.
+    # Nested **, exact paths, deduplication, and quarantine rules still apply.
+    with tempfile.TemporaryDirectory(dir=TMP) as tmp:
+        root = Path(tmp)
+        paths = [root / name for name in (
+            "proj-alpha/memory/alpha.md", "proj-beta/memory/beta.md",
+            "proj-alpha/memory/nested/deep.md", "other/memory/ignored.md",
+            "proj-beta/memory/quarantine/untrusted.md",
+        )]
+        for path in paths:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("# fixture\n")
+        original = indexer.SOURCES
+        try:
+            indexer.SOURCES = [("memory", str(root / "proj-*/memory/*.md"))]
+            assert {p for _, p in indexer.iter_md_sources()} == set(paths[:2])
+            indexer.SOURCES += [
+                ("memory", str(root / "proj-*/**/*.md")),
+                ("memory", str(paths[0])),
+            ]
+            matched = [p for _, p in indexer.iter_md_sources()]
+            assert set(matched) == set(paths[:3])
+            assert len(matched) == 3  # overlapping globs and exact path
+        finally:
+            indexer.SOURCES = original
+
+
 def test_slug_cannot_escape_root():
     try:
         config._load_clients({"../evil": {}})
@@ -257,7 +285,8 @@ if __name__ == "__main__":
              "test_env_override_and_fail_closed", "test_note_changing_layer_leaves_old_index",
              "test_sessions_route_by_recorded_cwd", "test_slug_cannot_escape_root",
              "test_frontmatter_variants_fail_closed", "test_roots_and_db_validation",
-             "test_case_insensitive_roots", "test_symlinked_glob_layer_move", "test_orphan_client_index_detected"]
+             "test_case_insensitive_roots", "test_symlinked_glob_layer_move", "test_orphan_client_index_detected",
+             "test_markdown_globs_with_directory_prefixes"]
     try:
         for name in order:
             globals()[name]()
