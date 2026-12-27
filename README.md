@@ -111,6 +111,19 @@ your clients. Keep the previous environment for rollback.
   hooks and MCP configurations use compatible aliases. Register the server
   only once.
 
+### Upgrading an index with nested checkouts
+
+If you previously indexed a repository containing another checkout or linked
+worktree, **run `lorekite-build` once for a full rebuild** after upgrading.
+LoreKite does not migrate existing rows automatically. Until the rebuild,
+CLI searches scoped to the parent can return files from the child, even
+when auto-recall filters them out. `lorekite-build --incremental` updates
+only the paths you supply and can leave other rows under the wrong repository.
+
+For auto-recall, a configured alias must resolve to the Git checkout root
+and preserve its basename. For example, `/alias/orders` can point to
+`/projects/orders`. Register the checkout only once and use a unique basename.
+
 ## Claude Code plugin
 
 One install wires the MCP server, auto-recall, reindex on write, and session
