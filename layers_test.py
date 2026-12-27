@@ -107,6 +107,80 @@ GEN_DB, ACME_DB, BETA_DB = config.DB, config.client_db("acme"), config.client_db
 indexer.index_files(conn_for, MODEL, indexer.iter_md_sources(), [])
 
 
+def test_wal_cache():
+    from concurrent.futures import ThreadPoolExecutor
+    from contextlib import closing
+    from unittest.mock import patch
+
+    path = note(NOTES / "live.md", "oldmarker receipt policy for archiving all synthetic receipts every Friday")
+
+    def update():
+        files = [("memory", path)] if path.exists() else []
+        indexer.index_files(conn_for, MODEL, files, [str(path)])
+
+    def hits():
+        rows = retrieval.search("marker", top=20, scope_repos=["all"], rerank=False)
+        return "".join(r["text"] for r in rows if r["path"] == str(path))
+
+    update()
+    with closing(sqlite3.connect(GEN_DB)) as reader:
+        reader.execute("BEGIN")
+        reader.execute("SELECT count(*) FROM chunks").fetchone()
+        before = GEN_DB.stat()
+        assert "oldmarker" in hits()
+        other = retrieval._load(BETA_DB, None, None)
+        note(path, "newmarker receipt policy for archiving all synthetic receipts every Monday")
+        update()
+        with ThreadPoolExecutor(4) as pool:
+            for text in pool.map(lambda _: hits(), range(8)):
+                assert "newmarker" in text and "oldmarker" not in text
+        assert retrieval._load(BETA_DB, None, None) is other
+        # A deletion can commit after loading but before ranking finishes.
+        encode = MODEL.encode
+
+        def delete_once(*args, **kwargs):
+            if path.exists():
+                path.unlink()
+                update()
+            return encode(*args, **kwargs)
+
+        with patch.object(MODEL, "encode", delete_once):
+            assert not hits()
+        assert not hits()
+        after = GEN_DB.stat()
+        assert (before.st_mtime_ns, before.st_size) == (after.st_mtime_ns, after.st_size)
+
+
+def test_replace_cache():
+    from contextlib import closing
+
+    db = TMP / "swap.sqlite"
+    replacement = TMP / "replacement.sqlite"
+    for target, text in ((db, "oldmarker"), (replacement, "newmarker")):
+        with closing(indexer.connect(target)) as conn:
+            conn.execute("""INSERT INTO chunks
+                (source_type, path, start_line, end_line, text, file_sha, mtime, embedding)
+                VALUES ('memory', 'demo', 1, 1, ?, 'fixture', 1, ?)""", (text, MODEL.encode([text]).tobytes()))
+            conn.commit()
+    old = retrieval._load(db, None, None)
+    assert retrieval._load(db, None, None) is old
+    stamp = db.stat()
+    assert stamp.st_size == replacement.stat().st_size
+    os.utime(replacement, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    replacement.replace(db)
+    assert retrieval._load(db, None, None)[0][0]["text"] == "newmarker"
+    # A broken replacement must not fall back to the previous cached rows.
+    db.write_bytes(b"invalid sqlite database")
+    try:
+        retrieval._load(db, None, None)
+    except sqlite3.DatabaseError:
+        pass
+    else:
+        raise AssertionError("expected a read error, not cached data")
+    db.unlink()
+    assert not retrieval._load(db, None, None)[0] and not db.exists()
+
+
 def test_routing():
     assert paths_in(GEN_DB) == {"general.md", "lesson.md", "linked.md"}, paths_in(GEN_DB)
     assert paths_in(ACME_DB) == {"acme-rule.md"}, paths_in(ACME_DB)
@@ -407,7 +481,8 @@ if __name__ == "__main__":
              "test_sessions_route_by_recorded_cwd", "test_slug_cannot_escape_root",
              "test_frontmatter_variants_fail_closed", "test_roots_and_db_validation",
              "test_case_insensitive_roots", "test_symlinked_glob_layer_move", "test_orphan_client_index_detected",
-             "test_markdown_globs_with_directory_prefixes", "test_repo_scope_adapters", "test_rerank_adapters"]
+             "test_markdown_globs_with_directory_prefixes", "test_repo_scope_adapters", "test_rerank_adapters",
+             "test_wal_cache", "test_replace_cache"]
     try:
         for name in order:
             globals()[name]()
