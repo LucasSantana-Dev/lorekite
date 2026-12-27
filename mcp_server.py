@@ -260,6 +260,14 @@ def _respond(msg_id, result=None, error=None):
 
 
 def main() -> int:
+    extra_tools = []
+    if os.getenv("RAG_HANDOFF_V1") == "on":
+        try:
+            from lorekite_handoff import mcp as v1
+            bound = v1.binding()
+            extra_tools = v1.TOOLS
+        except Exception:  # Optional dependencies or trusted scope unavailable.
+            print("handoff.v1 unavailable", file=sys.stderr)
     threading.Thread(target=_prewarm, daemon=True).start()
     for line in sys.stdin:
         line = line.strip()
@@ -291,10 +299,18 @@ def main() -> int:
         elif method == "tools/list":
             _respond(msg_id, result={"tools": [
                 TOOL_SCHEMA, SEARCH_KNOWLEDGE_SCHEMA,
-                HANDOFF_BEGIN_SCHEMA, HANDOFF_LIST_SCHEMA, HANDOFF_ACCEPT_SCHEMA,
+                HANDOFF_BEGIN_SCHEMA, HANDOFF_LIST_SCHEMA, HANDOFF_ACCEPT_SCHEMA, *extra_tools,
             ]})
         elif method == "tools/call":
             tool = params.get("name")
+            if any(tool == schema["name"] for schema in extra_tools):
+                try:
+                    text = v1.call(bound, tool, params.get("arguments", {}))
+                except Exception:  # Never echo tokens, validation details or filesystem paths.
+                    _respond(msg_id, error={"code": -32000, "message": "handoff.v1 rejected or unavailable"})
+                else:
+                    _respond(msg_id, result={"content": [{"type": "text", "text": text}], "isError": False})
+                continue
             args = params.get("arguments") or {}
             try:
                 if tool in ("handoff_begin", "handoff_list", "handoff_accept"):
