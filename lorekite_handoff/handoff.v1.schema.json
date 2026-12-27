@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "LoreKite portable work handoff v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "id", "scope", "objective", "state", "decisions", "evidence",
+               "tests", "pending", "next_action", "provenance", "created_at", "expires_at"],
+  "properties": {
+    "schema": {"const": "handoff.v1"},
+    "id": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+    "scope": {
+      "type": "object", "additionalProperties": false,
+      "required": ["project_id", "workspace"],
+      "properties": {"project_id": {"$ref": "#/$defs/key"}, "workspace": {"$ref": "#/$defs/key"}}
+    },
+    "objective": {"$ref": "#/$defs/text"},
+    "state": {
+      "type": "object", "additionalProperties": false,
+      "required": ["phase", "completed"],
+      "properties": {
+        "phase": {"enum": ["in_progress", "blocked", "review"]},
+        "completed": {"$ref": "#/$defs/notes"}
+      }
+    },
+    "decisions": {
+      "type": "array", "maxItems": 16,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["summary", "evidence"],
+        "properties": {
+          "summary": {"$ref": "#/$defs/text"},
+          "evidence": {"type": "array", "maxItems": 16, "uniqueItems": true, "items": {"$ref": "#/$defs/key"}}
+        }
+      }
+    },
+    "evidence": {
+      "type": "array", "maxItems": 16,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["id", "path", "commit", "lines"],
+        "properties": {
+          "id": {"$ref": "#/$defs/key"},
+          "path": {"type": "string", "maxLength": 256, "pattern": "^[A-Za-z0-9_-][A-Za-z0-9_.-]*(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*$"},
+          "commit": {"type": "string", "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"},
+          "lines": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "integer", "minimum": 1, "maximum": 2147483647}}
+        }
+      }
+    },
+    "tests": {
+      "type": "array", "maxItems": 16,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["command", "result"],
+        "properties": {
+          "command": {"$ref": "#/$defs/text"},
+          "result": {"enum": ["passed", "failed", "skipped", "unknown"]},
+          "summary": {"$ref": "#/$defs/text"}
+        }
+      }
+    },
+    "pending": {"$ref": "#/$defs/notes"},
+    "next_action": {"$ref": "#/$defs/text"},
+    "provenance": {
+      "type": "object", "additionalProperties": false,
+      "required": ["agent", "session"],
+      "properties": {"agent": {"$ref": "#/$defs/key"}, "session": {"$ref": "#/$defs/key"}}
+    },
+    "created_at": {"$ref": "#/$defs/utc"},
+    "expires_at": {"$ref": "#/$defs/utc"}
+  },
+  "$defs": {
+    "key": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$"},
+    "utc": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"},
+    "text": {"type": "string", "pattern": "\\S", "maxLength": 1024},
+    "notes": {"type": "array", "maxItems": 16, "items": {"$ref": "#/$defs/text"}}
+  }
+}

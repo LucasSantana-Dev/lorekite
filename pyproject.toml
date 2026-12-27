@@ -30,6 +30,9 @@ dependencies = [
     "sentence-transformers~=5.5",
 ]
 
+[project.optional-dependencies]
+handoff = ["jsonschema>=4.18,<5"]
+
 [project.urls]
 Homepage = "https://github.com/LucasSantana-Dev/lorekite"
 Repository = "https://github.com/LucasSantana-Dev/lorekite"
@@ -54,7 +57,11 @@ shelfmark-query = "query:main"
 shelfmark-mcp = "mcp_server:main"
 shelfmark-purge = "purge:main"
 
+[tool.setuptools.package-data]
+lorekite_handoff = ["handoff.v1.schema.json"]
+
 [tool.setuptools]
+packages = ["lorekite_handoff"]
 py-modules = [
     "indexer",
     "sqlrecall_autohook",
