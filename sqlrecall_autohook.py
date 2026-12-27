@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Agent hook entry points that run the same on macOS, Linux and Windows.
 
-    sqlrecall-autohook recall    UserPromptSubmit: print the top hits for the prompt
-    sqlrecall-autohook reindex   PostToolUse (Write|Edit): reindex a tracked file
-    sqlrecall-autohook drift     SessionStart: reindex files changed outside the agent
-    sqlrecall-autohook report    SessionStart: refresh $RAG_HOME/weekly.md once a day
+    lorekite-autohook recall    UserPromptSubmit: print the top hits for the prompt
+    lorekite-autohook reindex   PostToolUse (Write|Edit): reindex a tracked file
+    lorekite-autohook drift     SessionStart: reindex files changed outside the agent
+    lorekite-autohook report    SessionStart: refresh $RAG_HOME/weekly.md once a day
 
 Each reads the hook's event JSON on stdin. Heavy work (model load, reindex,
 report) runs in a detached background process so the agent never waits on it.
@@ -172,7 +172,7 @@ ACTIONS = {"recall": recall, "reindex": reindex, "drift": drift, "report": repor
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Cross-platform agent hooks for sqlrecall.")
+    ap = argparse.ArgumentParser(description="Cross-platform agent hooks for LoreKite.")
     ap.add_argument("action", choices=sorted(ACTIONS))
     args = ap.parse_args(argv)
     try:
@@ -180,7 +180,7 @@ def main(argv: list[str] | None = None) -> int:
         if out:
             sys.stdout.write(out + "\n")
     except Exception as e:  # noqa: BLE001 - a hook must never break the agent
-        print(f"sqlrecall-autohook {args.action}: {type(e).__name__}: {e}", file=sys.stderr)
+        print(f"lorekite-autohook {args.action}: {type(e).__name__}: {e}", file=sys.stderr)
     return 0
 
 

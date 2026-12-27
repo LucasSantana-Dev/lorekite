@@ -1,4 +1,4 @@
-# sqlrecall — retrieval benchmark
+# LoreKite — retrieval benchmark
 
 **Config:** `intfloat/multilingual-e5-small` (384d) + BM25 (code-aware tokenizer), RRF fusion, no reranker (`[FAST]` mode).
 **Corpus:** this repository itself — code + README indexed with `sources.yaml.example` semantics (~120 chunks).
@@ -56,7 +56,7 @@ RAG_EVAL_BASELINE=eval/baseline-public-train.json \
 - **Holdout discipline.** The holdout split was frozen before any post-split
   tuning and is never used to pick parameters. If we ever tune against it, the
   numbers here stop being honest — `eval/holdout-policy.md` is the contract.
-- **No cross-tool comparison here.** This table measures sqlrecall against
+- **No cross-tool comparison here.** This table measures LoreKite against
   itself over time (regression gate), not against other retrieval tools. A
   fair cross-tool comparison needs identical corpora and query sets — if you
   run one, we'd genuinely like to see it.

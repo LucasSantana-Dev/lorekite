@@ -4,7 +4,7 @@
 Agent harnesses (Claude Code, Codex, OpenCode) call one command from their
 lifecycle hooks, with the hook's event JSON on stdin:
 
-    sqlrecall-hook --agent claude-code --event session-start
+    lorekite-hook --agent claude-code --event session-start
 
 What happens per event:
   session-start  record the session; claim the newest open handoff for this
@@ -23,8 +23,8 @@ OpenCode have no reliable end event, and a killed terminal never sends one.
 Zero LLM calls. Everything is sanitized (secret patterns redacted, bodies
 capped) before it is stored. The store is a separate SQLite file next to the
 index (`index.memory.sqlite`, or `index.client-<slug>.memory.sqlite` when the
-event's cwd is under a client root), so `sqlrecall-build` never touches it and
-`sqlrecall-purge` drops a client's memory with its index. A cwd under a purged
+event's cwd is under a client root), so `lorekite-build` never touches it and
+`lorekite-purge` drops a client's memory with its index. A cwd under a purged
 client's roots is never captured.
 
 A hook never fails the agent: any error goes to stderr and the exit code is 0.
@@ -491,7 +491,7 @@ def main(argv: list[str] | None = None) -> int:
         if out:
             sys.stdout.write(out + "\n")
     except Exception as e:  # noqa: BLE001 - a hook must never break the agent
-        print(f"sqlrecall-hook: {type(e).__name__}: {e}", file=sys.stderr)
+        print(f"lorekite-hook: {type(e).__name__}: {e}", file=sys.stderr)
     return 0
 
 

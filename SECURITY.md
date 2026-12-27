@@ -22,7 +22,7 @@ the advisory is published and you are credited (unless you prefer not to be).
 
 ## Scope notes
 
-sqlrecall is a local-first tool: it runs on your machine, indexes files you
+LoreKite is a local-first tool: it runs on your machine, indexes files you
 point it at, and makes no network calls except the one-time embedding model
 download from Hugging Face. Things that are in scope:
 
@@ -33,5 +33,5 @@ download from Hugging Face. Things that are in scope:
 - Unsafe deserialization (index/cache loading)
 
 Out of scope: vulnerabilities in dependencies themselves (report upstream;
-a report here is still welcome if sqlrecall uses the dependency unsafely),
+a report here is still welcome if LoreKite uses the dependency unsafely),
 and issues requiring an already-compromised machine.

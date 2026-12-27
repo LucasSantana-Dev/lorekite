@@ -33,7 +33,28 @@ def test_version_negotiation():
     (known,), (unknown,) = exchange(init("2025-06-18")), exchange(init("2099-01-01"))
     assert known["result"]["protocolVersion"] == "2025-06-18"
     assert unknown["result"]["protocolVersion"] == "2025-11-25"
-    assert known["result"]["serverInfo"]["version"] != "0.1.0"
+    info = known["result"]["serverInfo"]
+    assert info["name"] == "sqlrecall" and info["title"] == "LoreKite"
+    assert info["version"] != "0.1.0"
+
+
+def test_distribution_version():
+    from importlib.metadata import PackageNotFoundError
+    from unittest.mock import call, patch
+
+    with tempfile.TemporaryDirectory() as tmp:
+        sources = Path(tmp) / "sources.yaml"
+        sources.write_text("repos: []\n")
+        with patch.dict(os.environ, RAG_HOME=tmp, RAG_SOURCES=str(sources)):
+            import mcp_server
+            with patch("importlib.metadata.version", return_value="2.0") as version:
+                assert mcp_server.server_version() == "2.0"
+                version.assert_called_once_with("lorekite")
+            with patch("importlib.metadata.version", side_effect=[PackageNotFoundError(), "1.2"]) as version:
+                assert mcp_server.server_version() == "1.2"
+                assert version.call_args_list == [call("lorekite"), call("sqlrecall")]
+            with patch("importlib.metadata.version", side_effect=PackageNotFoundError):
+                assert mcp_server.server_version() == "0+local"
 
 
 def test_ping_and_annotations():

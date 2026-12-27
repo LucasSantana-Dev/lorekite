@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Query the sqlrecall index with hybrid BM25 + cosine retrieval.
+"""Query the LoreKite index with hybrid BM25 + cosine retrieval.
 
 Auto-scopes to the current repo when invoked from inside a configured repo,
 unless `--scope-repo all` is passed. `--scope` still filters by source_type.
@@ -72,7 +72,7 @@ def main() -> int:
             rerank=rerank if rerank is not None else True,
         )
     except EmbeddingPolicyError as exc:
-        print(f"sqlrecall: {exc}", file=sys.stderr)
+        print(f"LoreKite: {exc}", file=sys.stderr)
         return 1
 
     if not args.full:  # token-thrift: truncate per-hit text unless --full (C2 card retrieval)
