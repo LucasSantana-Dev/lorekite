@@ -7,6 +7,9 @@ in and which files a query may read, not ranking quality.
 """
 
 import hashlib
+import io
+import subprocess
+from unittest.mock import patch
 import json
 import os
 import shutil
@@ -31,6 +34,7 @@ for d in (NOTES, ACME, BETA, REAL, TMP / "sessions" / "p"):
     d.mkdir(parents=True)
 LINK.symlink_to(REAL)
 (TMP / "sources.yaml").write_text(textwrap.dedent(f"""\
+    repos: ["{ACME}/alpha", "{ACME}/beta"]
     sources:
       - {{type: memory, glob: "{NOTES}/**/*.md"}}
       - {{type: memory, glob: "{ACME}/**/*.md"}}
@@ -278,6 +282,59 @@ def test_slug_cannot_escape_root():
         pass
 
 
+def test_repo_scope_adapters():
+    import mcp_server
+    import query
+    import sqlrecall_autohook as hook
+
+    alpha, beta = config.CURATED_REPOS
+    prompt = "strawberry deployment credential rotation procedure"
+    files = []
+    for repo, body in [(alpha, "coconut invoice tax accounting payment refunds ledger"), (beta, (prompt + " ") * 4)]:
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        (repo / "docs").mkdir()
+        files.append(("repo-docs", note(repo / "docs/keys.md", body)))
+    indexer.index_files(conn_for, MODEL, files, [])
+    os.chdir(alpha)
+    try:
+        def cli(scope):
+            flags = ["--scope-repo", scope] if scope else []
+            with patch.object(sys, "argv", ["query", prompt, "--fast", "--top", "20", *flags]), \
+                    patch.object(sys, "stdout", io.StringIO()) as out:
+                assert query.main() == 0
+                return out.getvalue()
+
+        def mcp(scope):
+            args = {"query": prompt, "rerank": False, "top": 20, "cwd": str(alpha)}
+            if scope:
+                args["scope_repos"] = [scope]
+            call = {"id": 1, "method": "tools/call", "params": {"name": "rag_query", "arguments": args}}
+            with patch.object(mcp_server, "_prewarm", lambda: None), \
+                    patch.object(sys, "stdin", io.StringIO(json.dumps(call))), \
+                    patch.object(sys, "stdout", io.StringIO()) as out:
+                mcp_server.main()
+                return json.loads(out.getvalue())["result"]["content"][0]["text"]
+
+        # Same client, two repos: automatic injection stays local even though
+        # explicit queries may deliberately span both.
+        out = hook.recall({"cwd": str(alpha), "prompt": prompt})
+        assert "beta" not in out and "strawberry" not in out, out
+        for adapter in (cli, mcp):
+            for scope in (None, "alpha", "beta", "all"):
+                text = adapter(scope)
+                assert ("alpha/docs/keys.md" in text) == (scope != "beta"), (adapter, scope)
+                assert ("beta/docs/keys.md" in text) == (scope in ("beta", "all")), (adapter, scope)
+                assert "tagged-beta.md" not in text and "zebra" not in text
+        os.chdir(beta)
+        event = {"cwd": str(beta), "prompt": prompt}
+        assert "beta/docs/keys.md" in hook.recall(event)
+        for client in ("none", "beta"):
+            with patch.dict(os.environ, RAG_CLIENT=client):
+                assert not hook.recall(event)
+    finally:
+        os.chdir(TMP)
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     order = ["test_routing", "test_unknown_client_is_skipped_not_general", "test_no_active_client_reads_general_only",
@@ -286,7 +343,7 @@ if __name__ == "__main__":
              "test_sessions_route_by_recorded_cwd", "test_slug_cannot_escape_root",
              "test_frontmatter_variants_fail_closed", "test_roots_and_db_validation",
              "test_case_insensitive_roots", "test_symlinked_glob_layer_move", "test_orphan_client_index_detected",
-             "test_markdown_globs_with_directory_prefixes"]
+             "test_markdown_globs_with_directory_prefixes", "test_repo_scope_adapters"]
     try:
         for name in order:
             globals()[name]()

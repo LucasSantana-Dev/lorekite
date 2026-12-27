@@ -11,6 +11,8 @@ import io
 import json
 import os
 import shutil
+import subprocess
+from unittest.mock import patch
 import sys
 import tempfile
 import textwrap
@@ -22,9 +24,17 @@ TMP = Path(tempfile.mkdtemp(prefix="sqlrecall-autohook-")).resolve()
 os.environ["RAG_HOME"] = str(TMP)
 os.environ["RAG_SOURCES"] = str(TMP / "sources.yaml")
 os.environ.pop("CLAUDE_RAG_AUTORECALL", None)
+os.environ.pop("RAG_CLIENT", None)
+ALPHA, BETA = TMP / "alpha", TMP / "beta"
+for repo in (ALPHA, BETA):
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    (repo / "docs").mkdir()
+    (repo / "docs/a.md").write_text("synthetic")
+EVENT = {"cwd": str(ALPHA), "prompt": "how do we roll back a bad deploy"}
 NOTES = TMP / "notes"
 (NOTES / "deep").mkdir(parents=True)
 (TMP / "sources.yaml").write_text(textwrap.dedent(f"""\
+    repos: ["{ALPHA}", "{BETA}"]
     sources:
       - {{type: memory, glob: "{NOTES}/**/*.md"}}
     code_globs:
@@ -55,25 +65,73 @@ def fake_search(hits):
     sys.modules["retrieval"] = mod
 
 
-HIT = {"source_type": "memory", "repo": None, "symbol": None, "path": "/n/a.md",
+HIT = {"source_type": "repo-docs", "repo": "alpha", "symbol": None, "path": str(ALPHA / "docs/a.md"),
        "start_line": 1, "end_line": 4, "cos": 0.7, "text": "keep a tested rollback path"}
 
 
 def test_recall_prints_confident_hits_only():
     (TMP / "index.sqlite").write_bytes(b"")
-    fake_search([HIT, {**HIT, "path": "/n/weak.md", "cos": 0.3}])
-    out = run("recall", {"prompt": "how do we roll back a bad deploy"})
-    assert "/n/a.md:1-4" in out and "weak.md" not in out, out
+    fake_search([HIT, {**HIT, "text": "weak.md", "cos": 0.3}])
+    out = run("recall", EVENT)
+    assert "a.md:1-4" in out and "weak.md" not in out, out
     assert out.startswith("<!-- Auto-recall (1 RAG hits)")
+
+
+def test_recall_requires_a_verified_checkout():
+    import config
+    from unittest.mock import Mock
+
+    fake_search([])
+    search = sys.modules["retrieval"].search = Mock(return_value=[HIT])
+    link = ALPHA / "link"
+    link.symlink_to(BETA, target_is_directory=True)
+    for cwd in (None, "", 123, ".", str(TMP), str(ALPHA / "missing"), str(BETA), str(link)):
+        assert not run("recall", {**EVENT, "cwd": cwd})
+    assert not run("recall", {"prompt": EVENT["prompt"]})
+    for env in ({"GIT_DIR": str(BETA / ".git")}, {"RAG_CLIENT": "unknown"}, {"PATH": ""}):
+        with patch.dict(os.environ, env):
+            assert not run("recall", EVENT)
+    for roots in ([], [ALPHA, TMP / "other/alpha"]):
+        with patch.object(config, "CURATED_REPOS", roots):
+            assert not run("recall", EVENT)
+    with patch.object(config, "CURATED_REPOS", [NOTES]):
+        os.chdir(NOTES)
+        try:
+            assert not run("recall", {**EVENT, "cwd": str(NOTES)})
+        finally:
+            os.chdir(ALPHA)
+    reserved = TMP / "all"
+    subprocess.run(["git", "init", "-q", str(reserved)], check=True)
+    with patch.object(config, "CURATED_REPOS", [reserved]):
+        os.chdir(reserved)
+        try:
+            assert not run("recall", {**EVENT, "cwd": str(reserved)})
+        finally:
+            os.chdir(ALPHA)
+    search.assert_not_called()
+    assert run("recall", {**EVENT, "cwd": str(ALPHA / "docs")})
+    assert search.call_args.kwargs["scope_repos"] == ["alpha"]
+
+
+def test_recall_filters_mislabeled_paths_and_repoless_hits():
+    nested = ALPHA / "nested"
+    subprocess.run(["git", "init", "-q", str(nested)], check=True)
+    (nested / "file").touch()
+    alias = ALPHA / "foreign.md"
+    alias.symlink_to(BETA / "docs/a.md")
+    fake_search([{**HIT, "path": str(path)} for path in
+                 (alias, BETA / "docs/a.md", nested / "file", ALPHA / "missing")] +
+                [{**HIT, "repo": None}, {**HIT, "repo": "beta"}])
+    assert not run("recall", EVENT)
 
 
 def test_recall_skips_short_off_and_notifications():
     fake_search([HIT])
-    assert run("recall", {"prompt": "hi"}) == ""
-    assert run("recall", {"prompt": "<task-notification> something long enough"}) == ""
+    assert run("recall", {**EVENT, "prompt": "hi"}) == ""
+    assert run("recall", {**EVENT, "prompt": "<task-notification> something long enough"}) == ""
     os.environ["CLAUDE_RAG_AUTORECALL"] = "off"
     try:
-        assert run("recall", {"prompt": "how do we roll back a bad deploy"}) == ""
+        assert run("recall", EVENT) == ""
     finally:
         del os.environ["CLAUDE_RAG_AUTORECALL"]
 
@@ -138,17 +196,20 @@ def test_errors_never_break_the_agent():
         raise RuntimeError("index locked")
     mod.search = boom
     sys.modules["retrieval"] = mod
-    assert run("recall", {"prompt": "how do we roll back a bad deploy"}) == ""
+    assert run("recall", EVENT) == ""
     sys.stdin = io.StringIO("not json")
     assert autohook.main(["reindex"]) == 0
 
 
 if __name__ == "__main__":
     tests = [(k, v) for k, v in globals().items() if k.startswith("test_")]
+    original = Path.cwd()
+    os.chdir(ALPHA)
     try:
         for name, fn in tests:
             fn()
             print(f"ok  {name}")
     finally:
+        os.chdir(original)
         shutil.rmtree(TMP, ignore_errors=True)
     print(f"\n{len(tests)} passed")

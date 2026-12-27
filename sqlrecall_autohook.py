@@ -6,9 +6,9 @@
     lorekite-autohook drift     SessionStart: reindex files changed outside the agent
     lorekite-autohook report    SessionStart: refresh $RAG_HOME/weekly.md once a day
 
-Each reads the hook's event JSON on stdin. Heavy work (model load, reindex,
-report) runs in a detached background process so the agent never waits on it.
-A hook never fails the agent: errors go to stderr and the exit code is 0.
+Each reads the hook's event JSON on stdin. Recall runs synchronously and
+requires a verified checkout. Reindex and report run in the background.
+An unavailable recall context produces no hints.
 
 Env dials:
   CLAUDE_RAG_AUTORECALL  off | quiet (cos >= 0.55, default) | loud (cos >= 0.40)
@@ -116,6 +116,59 @@ def format_hits(results: list[dict], threshold: float) -> str:
     return head + f"<!-- RAG (cos>={threshold}) -->\n" + "\n".join(lines)
 
 
+def _checkout(directory: Path) -> Path | None:
+    """Git determines the nearest worktree, including nested checkouts."""
+    result = subprocess.run(
+        ["git", "rev-parse", "--show-toplevel"], cwd=directory,
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        timeout=3, check=False,
+    )
+    if result.returncode or not result.stdout:
+        return None
+    root = Path(os.fsdecode(result.stdout.rstrip(b"\r\n")))
+    return root.resolve(strict=True) if root.is_absolute() else None
+
+
+def _recall_root(event: dict) -> Path | None:
+    """The event may narrow the process scope, never select another checkout."""
+    raw = event.get("cwd")
+    if not isinstance(raw, str) or not Path(raw).is_absolute() or any(ord(c) < 32 for c in raw):
+        return None
+    if any(k in os.environ for k in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")):
+        return None
+    cwd = Path(raw).resolve(strict=True)
+    here = Path.cwd()
+    root = _checkout(here)
+    if not root or not cwd.is_dir() or not cwd.is_relative_to(root):
+        return None
+    if cwd != here and _checkout(cwd) != root:
+        return None
+
+    from config import CURATED_REPOS, active_client, client_for_path, purged_client_for_path
+    # Indexing uses the configured basename. "all" is a retrieval sentinel.
+    matches = [repo for repo in CURATED_REPOS if repo.name == root.name]
+    if root.name == "all" or len(matches) != 1 or not matches[0].is_absolute():
+        return None
+    if matches[0].resolve(strict=True) != root:
+        return None
+    client = active_client()
+    if any(client_for_path(p) != client or purged_client_for_path(p) for p in (root, here, cwd)):
+        return None
+    return root
+
+
+def _local_hit(root: Path, hit: dict) -> bool:
+    from config import active_client, client_for_path, purged_client_for_path
+    if hit.get("repo") != root.name or not isinstance(hit.get("path"), str):
+        return False
+    path = Path(hit["path"])
+    # Indexed file paths are canonical. Reject stale links, non-file records
+    # and nested checkouts even when the index has a matching repo label.
+    return (path.is_relative_to(root) and path.is_file() and path.resolve(strict=True) == path
+            and client_for_path(path) == active_client() and not purged_client_for_path(path)
+            and _checkout(path.parent) == root)
+
+
 def recall(event: dict) -> str:
     mode = os.environ.get("CLAUDE_RAG_AUTORECALL", "quiet")
     prompt = str(event.get("prompt") or event.get("user_prompt") or "")
@@ -123,13 +176,21 @@ def recall(event: dict) -> str:
         return ""
     if prompt.lstrip().startswith("<task-notification"):
         return ""
-    os.environ.update(QUIET_ENV)
-    from config import DB
-    if not DB.exists():
+    try:
+        root = _recall_root(event)
+        if root is None:
+            return ""
+        os.environ.update(QUIET_ENV)
+        from config import DB
+        if not DB.exists():
+            return ""
+        from retrieval import search
+        results = search(prompt, top=2, scope_repos=[root.name], rerank=False)
+        local = [r for r in results if _local_hit(root, r)]
+        return format_hits(local, 0.40 if mode == "loud" else 0.55)
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, SystemExit):
+        # Never echo paths, client names or search errors into the session.
         return ""
-    from retrieval import search
-    results = search(prompt, top=2, scope_repos=["all"], rerank=False)
-    return format_hits(results, 0.40 if mode == "loud" else 0.55)
 
 
 def reindex(event: dict) -> str:
@@ -180,7 +241,8 @@ def main(argv: list[str] | None = None) -> int:
         if out:
             sys.stdout.write(out + "\n")
     except Exception as e:  # noqa: BLE001 - a hook must never break the agent
-        print(f"lorekite-autohook {args.action}: {type(e).__name__}: {e}", file=sys.stderr)
+        detail = "" if args.action == "recall" else f": {e}"
+        print(f"lorekite-autohook {args.action}: {type(e).__name__}{detail}", file=sys.stderr)
     return 0
 
 

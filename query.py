@@ -53,7 +53,7 @@ def main() -> int:
 
     scope_types = [s.strip() for s in args.scope.split(",") if s.strip()] or None
     if args.scope_repo == "all":
-        scope_repos = None
+        scope_repos = ["all"]
         cwd = None
     elif args.scope_repo:
         scope_repos = [s.strip() for s in args.scope_repo.split(",") if s.strip()]

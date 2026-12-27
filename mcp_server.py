@@ -323,7 +323,7 @@ def main() -> int:
                     scope_types = args.get("scope_types") or None
                     scope_repos_raw = args.get("scope_repos") or None
                     if scope_repos_raw == ["all"]:
-                        scope_repos = None
+                        scope_repos = ["all"]
                         cwd = args.get("cwd")  # respect cwd hint but ignore repo match
                     elif scope_repos_raw:
                         scope_repos = scope_repos_raw
