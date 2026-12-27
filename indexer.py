@@ -111,7 +111,7 @@ EXCLUDED_DIR_PARTS = {
     ".wt-fix",
     ".wt-notify-clean",
 }
-CODE_EXTS = {".py", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".sh", ".bash", ".zsh"}
+CODE_EXTS = {".py", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".sh", ".bash", ".zsh", ".bats"}
 
 # Markdown corpora come from sources.yaml (see config.py). Per-repo doc sources
 # are derived below for every configured repo.
@@ -616,14 +616,24 @@ def index_files(
     total = 0
     batches: dict[Path, tuple[list[str], list[dict]]] = {}
     for stype_hint, path in files:
+        bats = path.suffix.lower() == ".bats"
+        if bats and (path.is_symlink() or "quarantine" in path.parts):
+            continue
         if stype_hint == "code":
             _repo = next(
                 (r for r in CURATED_REPOS if _within(path, r)), None
             )
             if _repo is not None and has_graph(_repo):
                 continue  # graphed repo: code chunks excluded (incremental path too)
+            # Explicit incremental paths bypass iter_code_sources.
+            if bats and (_repo is None or is_excluded_path(Path(*path.parts[len(_repo.parts):]))):
+                continue
         try:
+            if bats and path.stat().st_size > MAX_FILE_BYTES:
+                continue
             text = path.read_text(encoding="utf-8", errors="replace")
+            if bats and "\x00" in text:
+                continue
         except OSError:
             continue
         db = route(path, text)

@@ -107,11 +107,36 @@ def chunk_ts(text: str) -> List[Chunk]:
 _SHELL_FN = re.compile(r"^(?P<name>[A-Za-z_][\w]*)\s*\(\)\s*\{", re.MULTILINE)
 
 
-def chunk_shell(text: str) -> List[Chunk]:
+_BATS_TEST = re.compile(r"""^[ \t]*@test[ \t]+("(?:\\.|[^"\\])*"|'[^']*'|[^\s'"]+)[ \t]*\{""")
+
+
+def chunk_bats(text: str) -> List[Chunk]:
+    """Keep short cases and their labels even in suites with shell helpers."""
+    lines = text.splitlines()
+    tests: List[Chunk] = []
+    for start, line in enumerate(lines, 1):
+        match = _BATS_TEST.match(line)
+        if not match:
+            continue
+        label = match[1]
+        if label.startswith(("'", '"')):
+            label = label[1:-1]
+        # Look for a closing line, not a brace in a quoted assertion.
+        end = start
+        if not line.rstrip().endswith("}"):
+            while end < len(lines) and not _BATS_TEST.match(lines[end]):
+                end += 1
+                if re.fullmatch(r"\s*}\s*(?:#.*)?", lines[end - 1]):
+                    break
+        tests.append((start, end, "\n".join(lines[start - 1:end])[:8000], label))
+    if not tests:
+        return chunk_shell(text)
+    return sorted(tests + chunk_shell(text, fallback=False))
+
+
+def chunk_shell(text: str, *, fallback: bool = True) -> List[Chunk]:
     lines = text.splitlines()
     matches = list(_SHELL_FN.finditer(text))
-    if not matches:
-        return chunk_fallback(text)
     chunks: List[Chunk] = []
     for m in matches:
         name = m.group("name")
@@ -128,7 +153,7 @@ def chunk_shell(text: str) -> List[Chunk]:
         body = "\n".join(lines[start - 1 : end])
         if len(body) >= MIN_CHUNK_CHARS:
             chunks.append((start, end, body[:8000], name))
-    return chunks or chunk_fallback(text)
+    return chunks if chunks or not fallback else chunk_fallback(text)
 
 
 def chunk_fallback(text: str) -> List[Chunk]:
@@ -165,6 +190,7 @@ def detect_language(path: Path) -> str:
         ".mjs": "javascript",
         ".sh": "shell",
         ".bash": "shell",
+        ".bats": "shell",
         ".zsh": "shell",
         ".md": "markdown",
         ".yml": "yaml",
@@ -181,6 +207,8 @@ def chunk_file(path: Path, text: str) -> List[Chunk]:
         return chunk_python(text)
     if lang in ("typescript", "javascript"):
         return chunk_ts(text)
+    if path.suffix.lower() == ".bats":
+        return chunk_bats(text)
     if lang == "shell":
         return chunk_shell(text)
     return chunk_fallback(text)

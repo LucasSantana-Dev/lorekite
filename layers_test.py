@@ -509,6 +509,60 @@ def test_rerank_adapters():
             load.assert_called_once()
 
 
+def test_bats_discovery_and_incremental():
+    alpha, beta = config.CURATED_REPOS
+    suite = alpha / "commands.bats"
+    suite.write_text("""#!/usr/bin/env bats
+setup() {
+  export SAMPLE="a helper that must stay searchable"
+}
+@test "sunstone restores saved preferences" {
+  run echo '}'
+  [ "$status" -eq 0 ]
+}
+@test 'pear' {
+  true
+}
+""")
+    excluded = alpha / "vendor" / "ignored.bats"
+    excluded.parent.mkdir()
+    excluded.write_bytes(suite.read_bytes())
+    huge = alpha / "large.bats"
+    huge.write_bytes(b"x" * (indexer.MAX_FILE_BYTES + 1))
+    quarantined = alpha / "quarantine" / "ignored.bats"
+    quarantined.parent.mkdir()
+    quarantined.write_bytes(suite.read_bytes())
+    binary = alpha / "binary.bats"
+    binary.write_bytes(b"\x00" + suite.read_bytes())
+    other = beta / "other.bats"
+    other.write_bytes(suite.read_bytes())
+
+    files = indexer.iter_code_sources()
+    assert ("code", suite) in files and ("code", other) in files
+    assert ("code", huge) not in files and ("code", excluded) not in files
+    indexer.index_files(conn_for, MODEL, files, [])
+
+    def hits():
+        with patch.dict(os.environ, RAG_CLIENT="acme"):
+            return retrieval.search("sunstone", top=20, scope_types=["code"], scope_repos=["alpha"], rerank=False)
+
+    result = hits()
+    assert {r["path"] for r in result} == {str(suite)}, result
+    assert {r["symbol"] for r in result} == {"setup", "sunstone restores saved preferences", "pear"}
+    first = result[0]
+    assert (first["language"], first["start_line"], first["end_line"]) == ("shell", 5, 8)
+    assert "sunstone" in first["text"] and "pear" not in first["text"]
+    assert suite.name not in paths_in(GEN_DB)
+    assert indexer.classify_type(suite) == "code"
+    suite.write_text('@test "moonstone" { true; }\n')
+    changed = [suite, huge, excluded, binary, quarantined]
+    indexer.index_files(conn_for, MODEL, [(indexer.classify_type(p), p) for p in changed], [str(suite)])
+    assert [r["symbol"] for r in hits()] == ["moonstone"]
+    suite.unlink()
+    indexer.index_files(conn_for, MODEL, [], [str(suite)])
+    assert not hits()
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     order = ["test_routing", "test_unknown_client_is_skipped_not_general", "test_no_active_client_reads_general_only",
@@ -518,7 +572,7 @@ if __name__ == "__main__":
              "test_frontmatter_variants_fail_closed", "test_roots_and_db_validation",
              "test_case_insensitive_roots", "test_symlinked_glob_layer_move", "test_orphan_client_index_detected",
              "test_markdown_globs_with_directory_prefixes", "test_repo_scope_adapters", "test_rerank_adapters",
-             "test_wal_cache", "test_wal_visible_before_commit", "test_replace_cache"]
+             "test_wal_cache", "test_wal_visible_before_commit", "test_replace_cache", "test_bats_discovery_and_incremental"]
     try:
         for name in order:
             globals()[name]()
