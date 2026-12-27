@@ -66,6 +66,7 @@ packages = ["lorekite_handoff"]
 py-modules = [
     "indexer",
     "lorekite_memory",
+    "lorekite_memory_files",
     "lorekite_handoff_cli",
     "sqlrecall_autohook",
     "capture",
