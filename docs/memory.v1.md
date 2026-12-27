@@ -131,3 +131,50 @@ schema can express multiple predecessors. Work is linear in collection size.
    independently before ranking and top-k selection. Include time in any
    cached selection. Test historical citations, expired-only queries and
    conflicts with identical IDs across clients before enabling search.
+
+## Explicit file lookup
+
+A trusted application can pin a small reviewed collection and cite the exact
+file that supplied a decision. This example runs from the repository root
+with the synthetic fixtures checked out as UTF-8 with LF endings.
+
+```python
+from pathlib import Path
+from lorekite_memory_files import MemoryFiles
+
+approved = MemoryFiles(
+    Path("tests/fixtures/memory-v1").resolve(), client="demo", scope="atlas",
+    files=(
+        ("previous.md", "5653ffac6014ee6d7cdde29dbf6c487c7cb128f9babefdaf93995203246a3966"),
+        ("current.md", "cf997041d6eba636b63ff320b6b01fa0ba340f2ad6728de76abceb065836b220"),
+    ),
+)
+hit = approved.resolve_at("atlas:packing-1", client="demo", scope="atlas",
+                          as_of="2026-03-01T00:00:00Z")
+assert hit.filename == "current.md"
+assert hit.record["sources"][0]["ref"] == "minutes/packing.md#second"
+```
+
+The host supplies the trusted manifest and the authenticated client and
+scope. Never accept these from a note or an untrusted query. The host must
+control the canonical absolute root and its parents, enforce file ownership
+and permission modes, and coordinate concurrent writers. The adapter does
+not enforce owner or mode. It checks regular file type, size, identity and
+single-link status on the open descriptor before and after reading. These
+checks cannot detect every transient change between observations or prevent
+concurrent directory replacement.
+
+List 1–256 direct children by unique case-insensitive ASCII basename and
+lowercase SHA-256 of the **reviewed raw bytes**. A changed line ending also
+changes the digest. Reapprove changes independently. Generating hashes
+from the same untrusted files at lookup time defeats the integrity check.
+Only regular, singly linked UTF-8 `.md` files up to 32 KiB are admitted.
+No directory scan occurs. Unlisted files, including legacy notes, stay
+untouched. A missing, changed, legacy or invalid listed note fails the
+whole lookup with `MemoryErrorV1`.
+
+Each lookup reads and validates the full manifest again. A match carries
+the selected record, basename and digest. No effective record returns
+`None`. The digest binds bytes to the manifest. The adapter neither opens
+source references nor verifies the author's claims. It has no automatic
+effect on indexing, ranking or agent tools.

@@ -216,5 +216,117 @@ class EffectiveTime(TestCase):
                 self.assertEqual(hit and hit["body"], expected)
 
 
+class MemoryFilesTest(TestCase):
+    def setUp(self):
+        from lorekite_memory_files import MemoryFiles
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        for name in ("current", "previous", "legacy", "cross-scope"):
+            (self.root / (name + ".md")).write_bytes(note(name).encode("utf-8"))
+        self.files = MemoryFiles(self.root, client="demo", scope="atlas", files=(
+            ("previous.md", "5653ffac6014ee6d7cdde29dbf6c487c7cb128f9babefdaf93995203246a3966"),
+            ("current.md", "cf997041d6eba636b63ff320b6b01fa0ba340f2ad6728de76abceb065836b220"),
+        ))
+
+    def lookup(self, files, key="atlas:packing-1", **changes):
+        options = dict(client="demo", scope="atlas", as_of="2026-03-01T00:00:00Z")
+        return files.resolve_at(key, **{**options, **changes})
+
+    def test_cited_history(self):
+        hit = self.lookup(self.files)
+        self.assertEqual((hit.filename, hit.sha256), self.files.files[1])
+        self.assertEqual(hit.record, parse_markdown(note("current")))
+        hit.record["sources"].clear()
+        self.assertEqual(self.lookup(self.files).record["sources"][0]["ref"], "minutes/packing.md#second")
+        old = self.lookup(self.files, "atlas:packing-2", as_of="2026-02-28T00:00:00Z")
+        self.assertEqual(old.filename, "previous.md")
+        self.assertIsNone(self.lookup(self.files, "atlas:absent"))
+
+    def test_deny_before_file_access(self):
+        from unittest.mock import patch
+        with patch("lorekite_memory_files._read", side_effect=AssertionError):
+            for changes in [dict(client="other"), dict(scope="other"), dict(key="elsewhere:key"),
+                            dict(as_of="now")]:
+                with self.assertRaises(MemoryErrorV1):
+                    self.lookup(self.files, **changes)
+
+    def test_closed_manifest(self):
+        from dataclasses import replace
+        from hashlib import sha256
+        for other in ("legacy", "cross-scope", "previous"):
+            digest = sha256((self.root / (other + ".md")).read_bytes()).hexdigest()
+            with self.assertRaises(MemoryErrorV1):
+                self.lookup(replace(self.files, files=self.files.files + ((other + ".md", digest),)))
+        for name in ("../current.md", "/current.md", "C:\\current.md", "nul.md", "x.md:stream", "absent.md"):
+            with self.assertRaises(MemoryErrorV1):
+                self.lookup(replace(self.files, files=((name, "0" * 64),)))
+        with self.assertRaises(MemoryErrorV1):
+            self.lookup(replace(self.files, files=self.files.files[1:]))
+
+    def test_hardlink_race(self):
+        from contextlib import contextmanager
+        from unittest.mock import patch
+
+        path = self.root / "previous.md"
+        alias = self.root / "alias.md"
+        original = path.read_bytes()
+        for phase in ("before_open", "during_read"):
+            with self.subTest(phase=phase):
+                reads = []
+
+                @contextmanager
+                def racing_open(name, *args, **kwargs):
+                    if name != path:
+                        with open(name, *args, **kwargs) as other:
+                            yield other
+                        return
+                    if phase == "before_open":
+                        alias.hardlink_to(path)
+                    with open(name, *args, **kwargs) as stream:
+                        read = stream.read
+
+                        def racing_read(size):
+                            reads.append(size)
+                            data = read(size)
+                            if phase == "during_read":
+                                alias.hardlink_to(path)
+                            return data
+
+                        with patch.object(stream, "read", racing_read):
+                            yield stream
+
+                try:
+                    with patch("lorekite_memory_files.open", racing_open):
+                        with self.assertRaises(MemoryErrorV1):
+                            self.lookup(self.files)
+                    self.assertEqual(path.stat().st_nlink, 2)
+                    self.assertEqual(path.read_bytes(), original)
+                    self.assertEqual(len(reads), int(phase == "during_read"))
+                finally:
+                    alias.unlink(missing_ok=True)
+
+    def test_changed_or_redirected_file(self):
+        from dataclasses import replace
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            files = replace(self.files, root=root)
+            for name, _ in files.files:
+                (root / name).write_bytes((self.root / name).read_bytes())
+            self.assertEqual(self.lookup(files).filename, "current.md")
+            path = root / "previous.md"
+            for contents in (path.read_bytes() + b"changed", b"x" * 32769):
+                path.write_bytes(contents)
+                with self.assertRaises(MemoryErrorV1):
+                    self.lookup(files)
+            path.unlink()
+            try:
+                path.symlink_to(self.root / "previous.md")
+            except OSError as exc:
+                self.skipTest(f"symlink unavailable: {exc}")
+            with self.assertRaises(MemoryErrorV1):
+                self.lookup(files)
+
+
 if __name__ == "__main__":
     main()
