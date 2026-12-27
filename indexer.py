@@ -275,6 +275,8 @@ def iter_code_sources() -> list[tuple[str, Path]]:
         if has_graph(repo):
             continue  # graph answers structure; raw code not embedded
         for p in repo.rglob("*"):
+            if p.suffix.lower() == ".bats" and p.is_symlink():
+                continue
             if not p.is_file():
                 continue
             if p.suffix.lower() not in CODE_EXTS:
@@ -342,6 +344,8 @@ def note_time(path: Path, text: str) -> float:
 
 
 def classify_type(path: Path) -> str:
+    if path.suffix.lower() == ".bats":
+        return "code"
     if path.name == "DECISIONS.md" and any(path.parent == repo.resolve() for repo in CURATED_REPOS):
         return "adrs"
     s = path.as_posix()
@@ -615,19 +619,29 @@ def index_files(
                 conn.execute("DELETE FROM chunks WHERE path = ?", (p,))
     total = 0
     batches: dict[Path, tuple[list[str], list[dict]]] = {}
+    seen_bats: set[Path] = set()
     for stype_hint, path in files:
         bats = path.suffix.lower() == ".bats"
-        if bats and (path.is_symlink() or "quarantine" in path.parts):
-            continue
-        if stype_hint == "code":
+        if bats:
+            # Full scans can use a symlinked repo root. Incremental paths and
+            # stored rows use real paths. Never trust a glob or directory label
+            # (e.g. memory/) to bypass the repository boundary.
+            if path.is_symlink():
+                continue
+            path = path.resolve()
+            if path in seen_bats or "quarantine" in path.parts:
+                continue
+            seen_bats.add(path)
+            base = next((root for root in map(Path.resolve, CURATED_REPOS) if path.is_relative_to(root)), None)
+            if base is None or is_excluded_path(path.relative_to(base)) or has_graph(base):
+                continue
+            stype_hint = "code"
+        elif stype_hint == "code":
             _repo = next(
                 (r for r in CURATED_REPOS if _within(path, r)), None
             )
             if _repo is not None and has_graph(_repo):
                 continue  # graphed repo: code chunks excluded (incremental path too)
-            # Explicit incremental paths bypass iter_code_sources.
-            if bats and (_repo is None or is_excluded_path(Path(*path.parts[len(_repo.parts):]))):
-                continue
         try:
             if bats and path.stat().st_size > MAX_FILE_BYTES:
                 continue
@@ -762,7 +776,12 @@ def main() -> int:
         targets: list[tuple[str, Path]] = []
         purge: list[str] = []
         for raw in args.incremental:
-            p = Path(raw).expanduser().resolve()
+            candidate = Path(raw).expanduser()
+            if candidate.suffix.lower() == ".bats" and candidate.is_symlink():
+                # Drop the replaced suite, never read or purge the link target.
+                purge.append(str(candidate.parent.resolve() / candidate.name))
+                continue
+            p = candidate.resolve()
             purge.append(str(p))
             if not p.exists():
                 continue

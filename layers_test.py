@@ -563,6 +563,53 @@ setup() {
     assert not hits()
 
 
+def test_bats_canonical_paths():
+    # A symlinked parent models /tmp -> /private/tmp on macOS.
+    from types import SimpleNamespace
+
+    repo = LINK / "alpha"
+    repo.mkdir()
+    suite = repo / "unit.bats"
+    bad = [repo / "vendor/memory/secret.bats", TMP / "outside/plans/secret.bats"]
+    for path in [suite, *bad]:
+        path.parent.mkdir(exist_ok=True, parents=True)
+        path.write_text('@test "before" { true; }\n')
+    target = suite.resolve()
+    assert suite.samefile(target) and target != suite
+    read = Path.read_text
+
+    def guarded(path, *args, **kwargs):
+        if path.suffix == ".bats":
+            assert path.resolve() == target, path
+        return read(path, *args, **kwargs)
+
+    def build(*paths):
+        args = ["indexer", "--incremental", *map(str, paths)] if paths else ["indexer"]
+        with patch.object(sys, "argv", args), patch.object(Path, "read_text", guarded):
+            assert indexer.main() == 0
+        return conn_for(GEN_DB).execute(
+            "SELECT source_type, repo, path, symbol FROM chunks WHERE path LIKE '%.bats'"
+        ).fetchall()
+
+    globs = [("memory", str(bad[0])), ("plans", str(bad[1])), ("memory", str(suite))]
+    with patch.object(indexer, "CURATED_REPOS", [repo]), patch.object(indexer, "SOURCES", globs), \
+            patch.dict(sys.modules, {"sentence_transformers": SimpleNamespace(SentenceTransformer=lambda _: MODEL)}):
+        assert build() == [("code", "alpha", str(target), "before")]
+        replacement = repo / "replacement"
+        replacement.write_text('@test "after" { true; }\n')
+        replacement.replace(suite)
+        expected = [("code", "alpha", str(target), "after")]
+        assert build(target, suite, *bad) == expected
+        link = repo / "alias.bats"
+        link.symlink_to(target)
+        assert build(link) == expected  # never purge the target of a file symlink
+        link.unlink()
+        link.symlink_to(bad[1])
+        assert build(link) == expected
+        suite.unlink()
+        assert not build(suite)
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     order = ["test_routing", "test_unknown_client_is_skipped_not_general", "test_no_active_client_reads_general_only",
@@ -572,7 +619,8 @@ if __name__ == "__main__":
              "test_frontmatter_variants_fail_closed", "test_roots_and_db_validation",
              "test_case_insensitive_roots", "test_symlinked_glob_layer_move", "test_orphan_client_index_detected",
              "test_markdown_globs_with_directory_prefixes", "test_repo_scope_adapters", "test_rerank_adapters",
-             "test_wal_cache", "test_wal_visible_before_commit", "test_replace_cache", "test_bats_discovery_and_incremental"]
+             "test_wal_cache", "test_wal_visible_before_commit", "test_replace_cache", "test_bats_discovery_and_incremental",
+             "test_bats_canonical_paths"]
     try:
         for name in order:
             globals()[name]()
