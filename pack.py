@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from retrieval import search, cwd_repo
+from retrieval import search, cwd_repo, snippet as query_snippet
 
 
 def approx_tokens(text: str) -> int:
@@ -34,7 +34,7 @@ def pack(task: str, files: list[str], budget_tokens: int, cwd: str | None) -> st
             return
         out.append(f"## {header}")
         for r in chunks:
-            snippet = r["text"][:per_chunk_cap]
+            snippet = query_snippet(r["text"], task, per_chunk_cap, exact_only=True)
             sym = f"::{r['symbol']}" if r.get("symbol") else ""
             repo = f"/{r['repo']}" if r.get("repo") else ""
             header_line = f"### {r['source_type']}{repo}{sym}  `{r['path']}:{r['start_line']}-{r['end_line']}`  (cos={r['cos']} bm={r['bm25']})"
@@ -76,7 +76,7 @@ def pack(task: str, files: list[str], budget_tokens: int, cwd: str | None) -> st
                         budget -= cost
                 continue
             for r in hits:
-                snippet = r["text"][:900]
+                snippet = query_snippet(r["text"], task, 900, exact_only=True)
                 block = f"### {r['path']}:{r['start_line']}-{r['end_line']}\n```\n{snippet}\n```\n"
                 cost = approx_tokens(block)
                 if budget - cost < 0:

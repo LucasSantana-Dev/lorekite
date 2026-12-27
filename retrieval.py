@@ -222,7 +222,7 @@ def _phrase_pattern(phrase: str) -> re.Pattern:
     return re.compile(r"(?<![\w.-])" + re.escape(phrase) + r"(?![\w.-])")
 
 
-def snippet(text: str, query: str, limit: int) -> str:
+def snippet(text: str, query: str, limit: int, *, exact_only: bool = False) -> str:
     """Window within the cited chunk, budgeting both omission markers."""
     if len(text) <= limit:
         return text
@@ -230,6 +230,10 @@ def snippet(text: str, query: str, limit: int) -> str:
         return "…" if limit == 1 else ""
     phrase = _literal(query)[0] or query.strip()
     exact = _phrase_pattern(phrase).search(text) if phrase and len(phrase) <= 256 else None
+    # In automatically supplied context a shared word can surface a different
+    # command. Keep the original prefix unless a literal needs a later window.
+    if exact_only and (not exact or exact.end() <= limit):
+        return text[:limit]
     pos = exact.start() if exact else -1
     if pos < 0:
         terms = {s.lower() for s in _TOKEN_RE.findall(query) if len(s) >= 4}
