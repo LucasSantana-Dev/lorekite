@@ -106,6 +106,30 @@ def test_recall_and_pack_keep_late_evidence():
         assert answer not in pack.pack(query, [hit["path"]], 1, str(ALPHA))
 
 
+def test_exact_delivery_distinguishes_assigned_options():
+    flag = "examplectl verify --offline"
+    pad = "reference " * 100
+    for query, other in (
+        (flag, flag + "=false"),
+        (flag, flag + "-only"),
+        (flag + "=no", flag + "=none"),
+        (flag + "=não", flag + "=nãoé"),
+    ):
+        text = f"{pad}{other} WRONG {pad}{query} CORRECT"
+        hit = {**HIT, "source_type": "code", "bm25": 9, "text": text}
+        fake_search([hit])
+        recall = run("recall", {**EVENT, "prompt": query})
+        with patch.object(pack, "search", side_effect=[[hit], [], [], [hit]]):
+            bundle = pack.pack(query, [hit["path"]], 4000, str(ALPHA))
+        assert recall.count("CORRECT") == 1 and "WRONG" not in recall
+        assert bundle.count("CORRECT") == 2 and "WRONG" not in bundle
+
+    only_assignment = f"{pad}{flag}=false WRONG"
+    assert snippet(only_assignment, flag, 300, exact_only=True) == pad[:300]
+    # Ordinary query and MCP snippets keep their existing matching behavior.
+    assert "WRONG" in snippet(only_assignment, flag, 300)
+
+
 def test_recall_requires_a_verified_checkout():
     import config
     from unittest.mock import Mock

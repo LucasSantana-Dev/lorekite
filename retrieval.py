@@ -218,8 +218,10 @@ def _literal(query: str) -> tuple[str, bool]:
     return "", False
 
 
-def _phrase_pattern(phrase: str) -> re.Pattern:
-    return re.compile(r"(?<![\w.-])" + re.escape(phrase) + r"(?![\w.-])")
+def _phrase_pattern(phrase: str, *, exact_only: bool = False) -> re.Pattern:
+    # A bare flag must skip --flag=value in automatically delivered context.
+    end = r"(?![\w.=-])" if exact_only else r"(?![\w.-])"
+    return re.compile(r"(?<![\w.-])" + re.escape(phrase) + end)
 
 
 def snippet(text: str, query: str, limit: int, *, exact_only: bool = False) -> str:
@@ -229,7 +231,9 @@ def snippet(text: str, query: str, limit: int, *, exact_only: bool = False) -> s
     if limit <= 1:
         return "…" if limit == 1 else ""
     phrase = _literal(query)[0] or query.strip()
-    exact = _phrase_pattern(phrase).search(text) if phrase and len(phrase) <= 256 else None
+    exact = None
+    if phrase and len(phrase) <= 256:
+        exact = _phrase_pattern(phrase, exact_only=exact_only).search(text)
     # In automatically supplied context a shared word can surface a different
     # command. Keep the original prefix unless a literal needs a later window.
     if exact_only and (not exact or exact.end() <= limit):
