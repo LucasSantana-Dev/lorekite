@@ -61,6 +61,15 @@ def test_memory_index_limit():
     assert len(report.oversized_memory_indexes()) == 1
 
 
+def test_versioned_memory_contract():
+    import unittest
+    import memory_v1_test
+
+    suite = unittest.defaultTestLoader.loadTestsFromModule(memory_v1_test)
+    if not unittest.TextTestRunner().run(suite).wasSuccessful():
+        raise AssertionError("memory.v1 contract failed")
+
+
 if __name__ == "__main__":
     tests = [(k, v) for k, v in globals().items() if k.startswith("test_")]
     try:

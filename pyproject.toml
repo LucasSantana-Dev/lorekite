@@ -64,6 +64,7 @@ lorekite_handoff = ["handoff.v1.schema.json"]
 packages = ["lorekite_handoff"]
 py-modules = [
     "indexer",
+    "lorekite_memory",
     "sqlrecall_autohook",
     "capture",
     "chunkers",
