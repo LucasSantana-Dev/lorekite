@@ -218,18 +218,29 @@ def _literal(query: str) -> tuple[str, bool]:
     return "", False
 
 
-def _phrase_pattern(phrase: str) -> re.Pattern:
+def _phrase_pattern(phrase: str, *, exact_only: bool = False) -> re.Pattern:
+    if exact_only:
+        # Promote only complete whitespace-delimited literals, optionally
+        # enclosed in matching quotes or inline-code marks. Attached punctuation
+        # may be part of a value. Leave ambiguous cases at the original prefix.
+        return re.compile(r"""(?<!\S)(['"`]?)""" + re.escape(phrase) + r"\1(?!\S)")
     return re.compile(r"(?<![\w.-])" + re.escape(phrase) + r"(?![\w.-])")
 
 
-def snippet(text: str, query: str, limit: int) -> str:
+def snippet(text: str, query: str, limit: int, *, exact_only: bool = False) -> str:
     """Window within the cited chunk, budgeting both omission markers."""
     if len(text) <= limit:
         return text
     if limit <= 1:
         return "…" if limit == 1 else ""
     phrase = _literal(query)[0] or query.strip()
-    exact = _phrase_pattern(phrase).search(text) if phrase and len(phrase) <= 256 else None
+    exact = None
+    if phrase and len(phrase) <= 256:
+        exact = _phrase_pattern(phrase, exact_only=exact_only).search(text)
+    # In automatically supplied context a shared word can surface a different
+    # command. Keep the original prefix unless a literal needs a later window.
+    if exact_only and (not exact or exact.end() <= limit):
+        return text[:limit]
     pos = exact.start() if exact else -1
     if pos < 0:
         terms = {s.lower() for s in _TOKEN_RE.findall(query) if len(s) >= 4}

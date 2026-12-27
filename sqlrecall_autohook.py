@@ -98,7 +98,9 @@ def is_tracked(file: Path) -> bool:
     return any(_glob_match(c, g) for c in candidates for g in globs)
 
 
-def format_hits(results: list[dict], threshold: float) -> str:
+def format_hits(results: list[dict], threshold: float, query: str = "") -> str:
+    from retrieval import snippet
+
     keep = [r for r in results if r.get("cos", 0) >= threshold]
     lines = []
     for r in keep:
@@ -107,7 +109,7 @@ def format_hits(results: list[dict], threshold: float) -> str:
             tag += "/" + r["repo"]
         if r.get("symbol"):
             tag += "::" + r["symbol"]
-        text = (r.get("text") or "")[:300].replace("\n", " ")
+        text = snippet(r.get("text") or "", query, 300, exact_only=True).replace("\n", " ")
         lines.append(f"- [{tag}] {r['path']}:{r['start_line']}-{r['end_line']} "
                      f"(cos={r['cos']:.2f}) — {text}")
     if not lines:
@@ -185,7 +187,7 @@ def recall(event: dict) -> str:
         from retrieval import search
         results = search(prompt, top=2, scope_repos=[root.name], rerank=False)
         local = [r for r in results if _local_hit(root, r)]
-        return format_hits(local, 0.40 if mode == "loud" else 0.55)
+        return format_hits(local, 0.40 if mode == "loud" else 0.55, prompt)
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, SystemExit):
         # Never echo paths, client names or search errors into the session.
         return ""
