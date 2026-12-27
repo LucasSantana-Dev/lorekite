@@ -156,9 +156,13 @@ assert hit.record["sources"][0]["ref"] == "minutes/packing.md#second"
 ```
 
 The host supplies the trusted manifest and the authenticated client and
-scope. Never accept these from a note or an untrusted query. Keep the
-canonical absolute root and its parents under trusted control throughout
-the call. The adapter does not sandbox concurrent directory replacement.
+scope. Never accept these from a note or an untrusted query. The host must
+control the canonical absolute root and its parents, enforce file ownership
+and permission modes, and coordinate concurrent writers. The adapter does
+not enforce owner or mode. It checks regular file type, size, identity and
+single-link status on the open descriptor before and after reading. These
+checks cannot detect every transient change between observations or prevent
+concurrent directory replacement.
 
 List 1–256 direct children by unique case-insensitive ASCII basename and
 lowercase SHA-256 of the **reviewed raw bytes**. A changed line ending also

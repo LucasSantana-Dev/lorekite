@@ -12,17 +12,23 @@ _MAX_BYTES = 32768
 _DEVICE = re.compile(r"(?:con|prn|aux|nul|com[0-9]|lpt[0-9])\.", re.I)
 
 
+def _check_file(info: os.stat_result, expected: os.stat_result | None = None) -> None:
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or not 0 <= info.st_size <= _MAX_BYTES:
+        raise MemoryErrorV1("expected a bounded regular file with one link")
+    if expected is not None and (not os.path.samestat(expected, info) or info.st_size != expected.st_size):
+        raise MemoryErrorV1("changed memory file")
+
+
 def _read(path: Path, digest: str) -> dict:
     try:
         before = path.lstat()
-        if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or before.st_size > _MAX_BYTES:
-            raise MemoryErrorV1("expected a bounded regular file")
+        _check_file(before)
         flags = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
         with open(path, "rb", opener=lambda p, mode: os.open(p, mode | flags)) as stream:
-            if not os.path.samestat(before, os.fstat(stream.fileno())):
-                raise MemoryErrorV1("changed memory file")
+            _check_file(os.fstat(stream.fileno()), before)
             data = stream.read(_MAX_BYTES + 1)
-        if len(data) > _MAX_BYTES or hashlib.sha256(data).hexdigest() != digest:
+            _check_file(os.fstat(stream.fileno()), before)
+        if len(data) != before.st_size or hashlib.sha256(data).hexdigest() != digest:
             raise MemoryErrorV1("memory digest mismatch")
         record = parse_markdown(data.decode("utf-8"))
     except (OSError, UnicodeError):

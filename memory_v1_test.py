@@ -264,6 +264,48 @@ class MemoryFilesTest(TestCase):
         with self.assertRaises(MemoryErrorV1):
             self.lookup(replace(self.files, files=self.files.files[1:]))
 
+    def test_hardlink_race(self):
+        from contextlib import contextmanager
+        from unittest.mock import patch
+
+        path = self.root / "previous.md"
+        alias = self.root / "alias.md"
+        original = path.read_bytes()
+        for phase in ("before_open", "during_read"):
+            with self.subTest(phase=phase):
+                reads = []
+
+                @contextmanager
+                def racing_open(name, *args, **kwargs):
+                    if name != path:
+                        with open(name, *args, **kwargs) as other:
+                            yield other
+                        return
+                    if phase == "before_open":
+                        alias.hardlink_to(path)
+                    with open(name, *args, **kwargs) as stream:
+                        read = stream.read
+
+                        def racing_read(size):
+                            reads.append(size)
+                            data = read(size)
+                            if phase == "during_read":
+                                alias.hardlink_to(path)
+                            return data
+
+                        with patch.object(stream, "read", racing_read):
+                            yield stream
+
+                try:
+                    with patch("lorekite_memory_files.open", racing_open):
+                        with self.assertRaises(MemoryErrorV1):
+                            self.lookup(self.files)
+                    self.assertEqual(path.stat().st_nlink, 2)
+                    self.assertEqual(path.read_bytes(), original)
+                    self.assertEqual(len(reads), int(phase == "during_read"))
+                finally:
+                    alias.unlink(missing_ok=True)
+
     def test_changed_or_redirected_file(self):
         from dataclasses import replace
         with TemporaryDirectory() as tmp:
