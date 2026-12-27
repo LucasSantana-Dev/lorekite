@@ -133,5 +133,88 @@ class MemoryContract(TestCase):
         self.reject("schema:", "#" * 8192 + "\nschema:")
 
 
+class EffectiveTime(TestCase):
+    def setUp(self):
+        self.old, self.new = [parse_markdown(note(n)) for n in ("previous", "current")]
+        self.rows = [("alpha", self.new), ("alpha", self.old)]
+        self.at = "2026-03-01T00:00:00Z"
+
+    def resolve(self, rows, key="atlas:packing-1", **options):
+        from lorekite_memory import resolve_at
+        args = dict(client="alpha", scope="atlas", as_of=self.at)
+        return resolve_at(rows, key, **{**args, **options})
+
+    def test_frozen_timeline(self):
+        import json
+        cases = json.loads((FIXTURES / "timeline.json").read_text(encoding="utf-8"))
+        for key, instant, ref in cases:
+            for rows in (self.rows, reversed(self.rows)):
+                with self.subTest(key=key, instant=instant):
+                    hit = self.resolve(rows, key, as_of=instant)
+                    if ref is None:
+                        self.assertIsNone(hit)
+                    else:
+                        self.assertEqual(hit["sources"][0]["ref"], ref)
+                        self.assertIn(hit, [self.new, self.old])
+        self.assertEqual(self.resolve(self.rows)["id"], self.new["id"])
+        self.assertIsNone(self.resolve(self.rows[1:]))
+
+    def test_isolation_before_traversal(self):
+        for options in (dict(client=None), dict(client="none"), dict(client="beta"),
+                        dict(scope=".*"), dict(scope="other"), dict(as_of="today")):
+            with self.assertRaises(MemoryErrorV1):
+                self.resolve(self.rows, **options)
+        for rows in ([("beta", self.new), ("alpha", self.old)],
+                     self.rows + [("alpha", dict(self.old, scope="other", id="other:item"))]):
+            with self.assertRaises(MemoryErrorV1):
+                self.resolve(rows)
+        with self.assertRaises(MemoryErrorV1):
+            self.resolve(self.rows, "other:item")
+
+    def test_reject_conflicts_cycles_and_inferred_replacements(self):
+        edge = self.new["relations"][0]
+        cycle = dict(self.old, relations=[dict(edge, target=self.new["id"],
+                                                evidence=self.old["sources"][0]["ref"])])
+        inferred = dict(self.new, relations=[dict(type="supersedes", status="inferred",
+                                                  target=self.old["id"])])
+        for rows in ([self.old, self.new, dict(self.new, body="different")],
+                     [self.old, self.new, dict(self.new, id="atlas:rival")],
+                     [cycle, self.new], [self.old, inferred], [self.new]):
+            with self.assertRaises(MemoryErrorV1):
+                self.resolve([("alpha", row) for row in rows])
+
+    def test_ambiguous_history_and_missing_evidence(self):
+        edge = self.new["relations"][0]
+        second = dict(self.old, id="atlas:other")
+        merge = dict(self.new, relations=[edge, dict(edge, target=second["id"])])
+        missing = dict(self.new, relations=[dict(edge, evidence="absent")])
+        for records in ([self.old, second, merge], [self.old, missing]):
+            with self.assertRaises(MemoryErrorV1):
+                self.resolve([("alpha", row) for row in records])
+        with self.assertRaises(MemoryErrorV1):
+            self.resolve([self.old])
+
+    def test_holdout_scheduled_procedure(self):
+        def step(name, start, end=None, previous=None):
+            record = dict(self.new, type="procedure", scope="iris", id="iris:" + name,
+                          valid_from=start, body=name, sources=[dict(kind="event", ref=name)],
+                          relations=[])
+            if end:
+                record["valid_to"] = end
+            if previous:
+                record["relations"].append(dict(type="supersedes", target="iris:" + previous,
+                                                status="verified", evidence=name))
+            return ("alpha", record)
+
+        a, b, c, d = [f"2031-08-09T10:11:12.{i}Z" for i in range(1, 5)]
+        side = step("parallel", a)
+        side[1]["relations"] = [dict(type="related_to", target="iris:pause", status="inferred")]
+        rows = [step("pause", b, c, "start"), side, step("stop", c, d, "pause"), step("start", a, b)]
+        for when, expected in ((a, "start"), (b, "pause"), (c, "stop"), (d, None)):
+            for seed in ("iris:start", "iris:pause", "iris:stop"):
+                hit = self.resolve(rows, seed, scope="iris", as_of=when)
+                self.assertEqual(hit and hit["body"], expected)
+
+
 if __name__ == "__main__":
     main()

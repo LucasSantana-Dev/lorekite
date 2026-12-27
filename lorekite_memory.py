@@ -173,3 +173,54 @@ def parse_markdown(text: str) -> dict | None:
         raise MemoryErrorV1("oversized body")
     body = text[match.end():].replace("\r\n", "\n")
     return validate_record(dict(fields, body=body))
+
+
+def resolve_at(entries: Iterable[tuple[str, dict]], record_id: str, *,
+               client: str, scope: str, as_of: str) -> dict | None:
+    """Select the effective record in a closed linear history from any member ID.
+
+    The trusted caller supplies the authorized partition and each record's
+    storage layer. Return the original record, including its source citations.
+    """
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", _text(client, "client", 64)):
+        raise MemoryErrorV1("invalid client")
+    if not re.fullmatch(_SLUG, _text(scope, "scope", 48)):
+        raise MemoryErrorV1("invalid scope")
+    _scoped(record_id, scope)
+    instant = _time({"as_of": as_of}, "as_of")
+
+    records = []
+    for entry in list(entries):
+        if type(entry) is not tuple or len(entry) != 2:
+            raise MemoryErrorV1("expected a (client, record) pair")
+        layer, record = entry
+        if (type(layer) is not str or layer != client
+                or type(record) is not dict or record.get("scope") != scope):
+            raise MemoryErrorV1("memory partition mismatch")
+        records.append(record)
+    validate_collection(records)
+
+    # Every verified edge joins adjacent, positive-length intervals. Time
+    # advances strictly along successor links, so cycles cannot validate.
+    by_id = {record["id"]: record for record in records}
+    previous, following = {}, {}
+    for record in records:
+        for link in record.get("relations", []):
+            if link["type"] != "supersedes":
+                continue
+            old, new = link["target"], record["id"]
+            if old in following or new in previous:
+                raise MemoryErrorV1("ambiguous replacement history")
+            following[old] = new
+            previous[new] = old
+
+    key = record_id
+    while key in by_id:
+        record = by_id[key]
+        if instant < _time(record, "valid_from"):
+            key = previous.get(key)
+        elif "valid_to" in record and instant >= _time(record, "valid_to"):
+            key = following.get(key)
+        else:
+            return record
+    return None
