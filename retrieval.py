@@ -103,8 +103,11 @@ def _get_model():
 def _build_model():
     from sentence_transformers import SentenceTransformer, models
 
+    # Single-query inference can cost less on CPU than accelerator dispatch.
+    cpu = os.environ.get("RAG_QUERY_CPU", "").lower() in ("1", "on", "true")
+    options = {"device": "cpu"} if cpu else {}
     try:
-        return SentenceTransformer(MODEL_NAME)
+        return SentenceTransformer(MODEL_NAME, **options)
     except TypeError as exc:
         if "embedding_dimension" not in str(exc):
             raise
@@ -128,7 +131,7 @@ def _build_model():
         transformer = models.Transformer(model_path)
         pooling = models.Pooling(DIM, pooling_mode="mean")
         normalize = models.Normalize()
-        return SentenceTransformer(modules=[transformer, pooling, normalize])
+        return SentenceTransformer(modules=[transformer, pooling, normalize], **options)
 
 
 def _tokenize(text: str) -> list[str]:
