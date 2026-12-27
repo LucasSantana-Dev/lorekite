@@ -27,6 +27,10 @@ jobs:
           restore-keys: hf-models-multilingual-e5-small-v1
       - name: Create venv and install dependencies
         run: python3 -m venv venv && venv/bin/pip install -r requirements.txt
+      - name: Test the local structured handoff contract
+        run: |
+          venv/bin/python -m pip install 'jsonschema>=4.18,<5'
+          venv/bin/python handoff_v1_test.py
       - name: Check paired controls before loading the model
         run: |
           venv/bin/python eval/test_pair_inputs.py
