@@ -7,7 +7,7 @@
 - [ ] Title follows conventional commits (`feat:`, `fix:`, `docs:`, ...)
 - [ ] `venv/bin/python diff_pack_test.py` passes
 - [ ] `venv/bin/python eval/test_harness.py` passes
-- [ ] `bash eval/check.sh` passes (retrieval regression gate)
+- [ ] `paired retrieval CI` passes on both corpora and rolling changes were reviewed
 
 ## Eval impact (only if this touches retrieval behavior)
 
