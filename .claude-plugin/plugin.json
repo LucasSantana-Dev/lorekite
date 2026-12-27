@@ -3,8 +3,8 @@
   "version": "1.2.0",
   "description": "LoreKite provides local agent memory, code search, automatic recall, indexing on write, session handoffs and an MCP server. Follow the README Quickstart, then launch Claude Code from the activated shell.",
   "author": { "name": "Lucas Santana" },
-  "homepage": "https://github.com/LucasSantana-Dev/sqlrecall",
-  "repository": "https://github.com/LucasSantana-Dev/sqlrecall",
+  "homepage": "https://github.com/LucasSantana-Dev/lorekite",
+  "repository": "https://github.com/LucasSantana-Dev/lorekite",
   "license": "MIT",
   "keywords": ["memory", "rag", "recall", "mcp", "sqlite", "handoff"]
 }

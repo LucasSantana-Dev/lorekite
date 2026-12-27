@@ -14,7 +14,7 @@ Only the latest release (and `main`) receives security fixes.
 Please do **not** open a public issue for security problems. Instead, report
 privately via GitHub's private vulnerability reporting:
 
-**[Report a vulnerability](https://github.com/LucasSantana-Dev/sqlrecall/security/advisories/new)**
+**[Report a vulnerability](https://github.com/LucasSantana-Dev/lorekite/security/advisories/new)**
 
 Include what you can: affected file/function, reproduction steps or PoC, and
 impact. You should get an initial response within 7 days. Once a fix ships,

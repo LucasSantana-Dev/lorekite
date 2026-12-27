@@ -1,7 +1,7 @@
 # LoreKite
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![GitHub stars](https://img.shields.io/github/stars/LucasSantana-Dev/sqlrecall?style=flat)](https://github.com/LucasSantana-Dev/sqlrecall/stargazers)
+[![GitHub stars](https://img.shields.io/github/stars/LucasSantana-Dev/lorekite?style=flat)](https://github.com/LucasSantana-Dev/lorekite/stargazers)
 [![MCP](https://img.shields.io/badge/MCP-server-6b5ce7)](https://modelcontextprotocol.io)
 
 Agent memory and code recall in one local SQLite file. No services, no cloud.
@@ -14,7 +14,7 @@ Pairs with session-memory tools like
 happened, LoreKite finds what was written down.
 
 **Upgrading from SQLRecall?** See [Migration](#migration) before installing.
-The repository and integration IDs still use `sqlrecall`.
+The integration IDs still use `sqlrecall`.
 
 **[Why this exists](#why-this-exists)** · **[Quickstart](#quickstart)** ·
 **[MCP server](#mcp-server-agent-integration)** ·
@@ -62,7 +62,7 @@ source in a fresh virtual environment and activate it in each new shell.
 ```bash
 python3 -m venv "$HOME/.venvs/lorekite"
 . "$HOME/.venvs/lorekite/bin/activate"
-python -m pip install "git+https://github.com/LucasSantana-Dev/sqlrecall.git@57502440f4021218fd7cc15e2b2f4bdd6a197444"
+python -m pip install "git+https://github.com/LucasSantana-Dev/lorekite.git@57502440f4021218fd7cc15e2b2f4bdd6a197444"
 lorekite-build --help
 ```
 
@@ -80,7 +80,7 @@ lorekite-query --fast "how do we handle retry timeouts"
 <summary>Prefer a local checkout instead? (contributing, editing the source)</summary>
 
 ```bash
-git clone https://github.com/LucasSantana-Dev/sqlrecall && cd sqlrecall
+git clone https://github.com/LucasSantana-Dev/lorekite && cd lorekite
 python3 -m venv venv && venv/bin/pip install -e .
 
 venv/bin/lorekite-build
@@ -119,11 +119,11 @@ launch Claude Code from the activated shell so the plugin can find the
 `sqlrecall-*` aliases installed by LoreKite.
 
 ```
-/plugin install sqlrecall --marketplace LucasSantana-Dev/sqlrecall
+/plugin install sqlrecall --marketplace LucasSantana-Dev/lorekite
 ```
 
 On Claude Code older than 2.1.275, add the marketplace first with
-`/plugin marketplace add LucasSantana-Dev/sqlrecall`, then
+`/plugin marketplace add LucasSantana-Dev/lorekite`, then
 `/plugin install sqlrecall@sqlrecall`. `SQLRECALL_CAPTURE=off` and
 `CLAUDE_RAG_AUTORECALL=off` turn the capture and recall parts off.
 
