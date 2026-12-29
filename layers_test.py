@@ -712,6 +712,11 @@ def test_shell_regions():
             (1, 2, ""), (3, 5, "launch"), (6, 6, ""), (7, 9, "land"), (10, 10, "")]
         assert "\n".join(c[2] for c in chunks) == source
         assert chunk_file(file, helper) == [(1, 3, helper, "launch")]
+        short = "\n".join(["ZONE=west", helper, "set -eu", helper.replace("launch", "land"), "exit 0"])
+        assert [(a, b, t) for a, b, t, s in chunk_file(file, short) if not s] == [
+            (1, 1, "ZONE=west"), (5, 5, "set -eu"), (9, 9, "exit 0")]
+        padding = "#!/bin/sh\n" + helper + "\n  \n# ----\n" + helper + "\n \t"
+        assert [s for _, _, _, s in chunk_file(file, padding)] == ["launch", "launch"]
         plain = "# plain script\n" + "echo hello\n" * 10
         assert chunk_file(file, plain) == chunk_fallback(plain)
         long = ("# é" * 40 + "\n") * 50 + "echo x\n" * 300 + helper

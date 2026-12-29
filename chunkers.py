@@ -172,7 +172,6 @@ def chunk_shell(text: str, *, fallback: bool = True) -> List[Chunk]:
 def _shell_region(lines: list[str], start: int, stop: int) -> List[Chunk]:
     """Bound additional windows by lines and the indexer's character cap."""
     chunks: List[Chunk] = []
-    first = start
     while start < stop:
         end = start + 1
         size = len(lines[start])
@@ -180,7 +179,11 @@ def _shell_region(lines: list[str], start: int, stop: int) -> List[Chunk]:
             size += 1 + len(lines[end])
             end += 1
         body = "\n".join(lines[start:end])[:4000]
-        if body.strip() and (start > first or len(body.strip()) >= MIN_CHUNK_CHARS):
+        # Even a one-line assignment or command can control the whole script.
+        # Avoid tiny comment-only chunks (shebangs, section separators).
+        if len(body.strip()) >= MIN_CHUNK_CHARS or any(
+            line.strip() and not line.lstrip().startswith("#") for line in body.splitlines()
+        ):
             chunks.append((start + 1, end, body, ""))
         start = end
     return chunks
