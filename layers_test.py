@@ -698,6 +698,46 @@ def test_bats_canonical_paths():
         assert not build(suite)
 
 
+def test_shell_regions():
+    from chunkers import chunk_file, chunk_fallback, MAX_CHUNK_LINES
+
+    helper = "launch() {\n  echo 'a sufficiently descriptive helper function'\n}"
+    source = "\n".join(["# Configuration for a portable observatory", "export DOME=closed", helper,
+                        "echo 'calibrate the telescope before the next step'", helper.replace("launch", "land"),
+                        "echo 'finalize the nightly observation schedule'"])
+    for ext in (".sh", ".bash", ".zsh"):
+        file = Path("observatory" + ext)
+        chunks = chunk_file(file, source)
+        assert [(a, b, s) for a, b, _, s in chunks] == [
+            (1, 2, ""), (3, 5, "launch"), (6, 6, ""), (7, 9, "land"), (10, 10, "")]
+        assert "\n".join(c[2] for c in chunks) == source
+        assert chunk_file(file, helper) == [(1, 3, helper, "launch")]
+        plain = "# plain script\n" + "echo hello\n" * 10
+        assert chunk_file(file, plain) == chunk_fallback(plain)
+        long = ("# é" * 40 + "\n") * 50 + "echo x\n" * 300 + helper
+        blocks = chunk_file(file, long)
+        assert all(len(t) <= 4000 and b - a < MAX_CHUNK_LINES for a, b, t, _ in blocks)
+        assert "\n".join(c[2] for c in blocks) == long
+
+    alpha, beta = config.CURATED_REPOS
+    script = alpha / "observatory.sh"
+    excluded = alpha / "vendor" / "hidden.sh"
+    excluded.parent.mkdir(exist_ok=True)
+    for path in (script, excluded):
+        path.write_text(source)
+    files = indexer.iter_code_sources()
+    assert ("code", script) in files and ("code", excluded) not in files
+    indexer.index_files(conn_for, MODEL, [("code", script)], [])
+    def search(repo):
+        with patch.dict(os.environ, RAG_CLIENT="acme"):
+            return retrieval.search("DOME", top=20, scope_types=["code"], scope_repos=[repo.name], rerank=False)
+    assert any("DOME" in h["text"] for h in search(alpha))
+    assert not any("DOME" in h["text"] for h in search(beta))
+    script.write_text(helper)
+    indexer.index_files(conn_for, MODEL, [("code", script)], [str(script)])
+    assert not any("DOME" in h["text"] for h in search(alpha))
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     order = ["test_routing", "test_unknown_client_is_skipped_not_general", "test_no_active_client_reads_general_only",
@@ -708,7 +748,7 @@ if __name__ == "__main__":
              "test_case_insensitive_roots", "test_symlinked_glob_layer_move", "test_orphan_client_index_detected",
              "test_markdown_globs_with_directory_prefixes", "test_repo_scope_adapters", "test_rerank_adapters",
              "test_wal_cache", "test_wal_visible_before_commit", "test_replace_cache", "test_bats_discovery_and_incremental",
-             "test_bats_canonical_paths", "test_nested_worktree_scope"]
+             "test_bats_canonical_paths", "test_nested_worktree_scope", "test_shell_regions"]
     try:
         for name in order:
             globals()[name]()

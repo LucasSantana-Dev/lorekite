@@ -3,7 +3,7 @@
 Keep chunks:
 - Python: top-level definitions and MCP tool dictionaries (via stdlib ast).
 - TS/JS: regex on top-level `export? (async )?(function|class|const NAME =)` blocks, brace-matched.
-- Shell: regex on `NAME() {` blocks through closing `^}`.
+- Shell: regex on `NAME() {` blocks plus bounded top-level regions.
 - Config / others: fall back to markdown-style word-count windows.
 """
 from __future__ import annotations
@@ -153,7 +153,37 @@ def chunk_shell(text: str, *, fallback: bool = True) -> List[Chunk]:
         body = "\n".join(lines[start - 1 : end])
         if len(body) >= MIN_CHUNK_CHARS:
             chunks.append((start, end, body[:8000], name))
-    return chunks if chunks or not fallback else chunk_fallback(text)
+    if not fallback:  # Bats handles its own test regions.
+        return chunks
+    if not chunks:
+        return chunk_fallback(text)
+
+    # Preserve function boundaries and fill only uncovered line ranges.
+    result: List[Chunk] = []
+    cursor = 0
+    for chunk in chunks:
+        result.extend(_shell_region(lines, cursor, chunk[0] - 1))
+        result.append(chunk)
+        cursor = max(cursor, chunk[1])
+    result.extend(_shell_region(lines, cursor, len(lines)))
+    return result
+
+
+def _shell_region(lines: list[str], start: int, stop: int) -> List[Chunk]:
+    """Bound additional windows by lines and the indexer's character cap."""
+    chunks: List[Chunk] = []
+    first = start
+    while start < stop:
+        end = start + 1
+        size = len(lines[start])
+        while end < stop and end - start < MAX_CHUNK_LINES and size + 1 + len(lines[end]) <= 4000:
+            size += 1 + len(lines[end])
+            end += 1
+        body = "\n".join(lines[start:end])[:4000]
+        if body.strip() and (start > first or len(body.strip()) >= MIN_CHUNK_CHARS):
+            chunks.append((start + 1, end, body, ""))
+        start = end
+    return chunks
 
 
 def chunk_fallback(text: str) -> List[Chunk]:
