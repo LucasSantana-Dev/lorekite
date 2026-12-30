@@ -111,6 +111,17 @@ your clients. Keep the previous environment for rollback.
   hooks and MCP configurations use compatible aliases. Register the server
   only once.
 
+### Refreshing shell scripts after upgrading
+
+Existing rows do not gain top-level shell code automatically. To pick up
+directives around functions, run
+`lorekite-build --incremental path/to/script.sh path/to/helper.bash`
+with the affected configured files, including unchanged scripts and
+`.zsh` files. If you cannot identify all affected paths, review your
+configured sources and run `lorekite-build` once for a full rebuild.
+The existing 4,000-character storage limit can truncate a single long
+line. The encoder's token limit can shorten the text it embeds further.
+
 ### Upgrading an index with nested checkouts
 
 If you previously indexed a repository containing another checkout or linked
