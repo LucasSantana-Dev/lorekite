@@ -88,6 +88,27 @@ class RankingTies(unittest.TestCase):
         self.assertEqual(retrieval.snippet("abcdef", "anything", 0), "")
 
 
+    def test_manual_evidence_windows(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(sys.modules), patch.dict(
+            os.environ, {"RAG_HOME": tmp, "RAG_CLIENT": "none"}, clear=True
+        ):
+            import retrieval
+        for cap in (80, 400, 500):
+            cmd = "river check --config staging --dry-run"
+            text = "x" * (cap - 20) + "\n" + cmd + "\n" + "y" * cap
+            with self.subTest(cap=cap, kind="command"):
+                shown = retrieval.snippet(text, "river check", cap)
+                self.assertIn(cmd, shown)
+                self.assertLessEqual(len(shown), cap)
+                self.assertEqual(retrieval.snippet(text, "river check", cap, exact_only=True), text[:cap])
+            with self.subTest(cap=cap, kind="section"):
+                text = "Configuration guide\n" + "z" * cap + "\nCache purge schedule: Sunday\n" + "w" * cap
+                q = "Which configuration controls the purge schedule?"
+                shown = retrieval.snippet(text, q, cap)
+                self.assertIn("Cache purge schedule: Sunday", shown)
+                self.assertLessEqual(len(shown), cap)
+                self.assertEqual(retrieval.snippet(text, q, cap, exact_only=True), text[:cap])
+
     def test_symbol_intent(self):
         # The guide wins both signals. Only a lookup should prefer the definition.
         for name in ("rotate", "archive"):

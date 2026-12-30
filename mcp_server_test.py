@@ -103,7 +103,7 @@ async def notify(payload):
         module.write_text(source)
         command = "fleet drain --keep-cache"
         guide = repo / "README.md"
-        guide.write_text("# Harbor\n" + "Background " * 75 + "\n`" + command + "`\n")
+        guide.write_text("# Harbor\n" + "Background " * 43 + "\n`" + command + "`\n")
         db = root / "index.sqlite"
         config = root / "sources.yaml"
         config.write_text(json.dumps({"repos": [str(repo)]}))
@@ -133,17 +133,28 @@ class SentenceTransformer:
         assert command in hit["text"] and len(hit["text"]) <= 80
         assert hit["path"] == str(guide) and hit["start_line"] <= 3 <= hit["end_line"]
         cite = f"{guide}:{hit['start_line']}-{hit['end_line']}"
+        # The command name fits, but its option crosses the requested boundary.
+        short = ("fleet drain", *args[1:])
+        limit = guide.read_text().index(command) + len("fleet drain") + 2
+        partial, = json.loads(run("query.py", *short, "--format", "json", "--snippet", str(limit)))
+        assert command in partial["text"] and len(partial["text"]) <= limit
         assert command in run("query.py", *args)
-        assert "Background " * 75 in run("query.py", *args, "--full")
+        assert "Background " * 43 in run("query.py", *args, "--full")
         assert not json.loads(run("query.py", *args, "--scope-repo", "elsewhere", "--format", "json"))
         request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                    "params": {"name": "rag_query", "arguments": {
                        "query": command, "scope_repos": ["harbor"], "top": 1, "rerank": False}}}
+        requests = [json.dumps(request)]
+        request["id"] = 2
+        request["params"]["arguments"]["query"] = short[0]
+        requests.append(json.dumps(request))
         response = subprocess.check_output([sys.executable, str(HERE / "mcp_server.py")],
-                                           input=json.dumps(request) + "\n", cwd=tmp,
+                                           input="\n".join(requests) + "\n", cwd=tmp,
                                            env=env, text=True, timeout=30)
-        rendered = json.loads(response)["result"]["content"][0]["text"]
-        assert cite in rendered and command in rendered
+        assert len(response.splitlines()) == 2
+        for line in response.splitlines():
+            rendered = json.loads(line)["result"]["content"][0]["text"]
+            assert cite in rendered and command in rendered
         hits = query("code")
         assert hits and "coastal rainfall" in hits[0]["text"], [h["symbol"] for h in hits]
         assert (hits[0]["path"], hits[0]["start_line"], hits[0]["end_line"]) == (str(module), 4, 8)

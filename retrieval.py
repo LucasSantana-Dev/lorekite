@@ -244,9 +244,27 @@ def snippet(text: str, query: str, limit: int, *, exact_only: bool = False) -> s
     pos = exact.start() if exact else -1
     if pos < 0:
         terms = {s.lower() for s in _TOKEN_RE.findall(query) if len(s) >= 4}
-        match = max((m for m in _TOKEN_RE.finditer(text) if m.group().lower() in terms),
-                    key=lambda m: len(m.group()), default=None)
-        pos, phrase = (match.start(), match.group()) if match else (0, "")
+        # Prefer a line covering distinct terms over one long word in a heading.
+        # Repetition adds no weight. Keep the first match on ties.
+        best = (0, 0)
+        for line in re.finditer(r"[^\n]+", text):
+            hits = [m for m in _TOKEN_RE.finditer(line.group()) if m.group().lower() in terms]
+            if hits:
+                match = max(hits, key=lambda m: len(m.group()))
+                score = (len({m.group().lower() for m in hits}), len(match.group()))
+                if score > best:
+                    best = score
+                    pos, phrase = line.start() + match.start(), match.group()
+        if pos < 0:
+            return text[:limit - 1] + "…"
+    if not exact_only:
+        # A matching command name can fit the prefix while its flags do not.
+        left = text.rfind("\n", 0, pos) + 1
+        right = text.find("\n", pos + len(phrase))
+        if right < 0:
+            right = len(text)
+        if right - left <= limit - 2:
+            pos, phrase = left, text[left:right]
     if pos + len(phrase) <= limit - 1:
         return text[:limit - 1] + "…"
     start = max(0, pos - max(0, (limit - 2 - len(phrase)) // 2))
