@@ -226,16 +226,26 @@ The two search tools are listed below. The three default handoff tools are cover
   (memory/standards/plans/handoffs/adrs; configurable via
   `RAG_KNOWLEDGE_SCOPE`). Never reranked, by measurement.
 
-For questions about a specific name, you can require a literal mention in
-every returned chunk. For example, run
+**Optional lexical filter (source checkout only).** The Quickstart Git
+pin predates this feature. Use a checkout containing the filter for both
+the CLI and server, then restart the MCP client. Check each interface
+you use before relying on it.
+
+- Run `lorekite-query --help` and confirm it lists `--require`. Older
+  clients reject the option.
+- Call `tools/list` on the running MCP server. Find `rag_query` and check
+  that `inputSchema.properties.require` is present. Older servers can
+  silently ignore the argument and return unfiltered results.
+
+After confirming support, try
 `lorekite-query --fast --require Redis "Como configurar o cache Redis?"`
 or pass `{"query":"Como configurar o cache Redis?", "require":"Redis"}` to
-`rag_query`. This opt-in filter scans scoped text before ranking and keeps
-the word visible in snippets. It accepts one case-insensitive whole word
-(1–256 letters, digits or underscores). It returns no hits if the word is
+`rag_query`. The filter scans scoped text before ranking and keeps
+the word visible in snippets. It accepts one whole word (1–256 letters,
+digits or underscores, ignoring case). It returns no hits if the word is
 absent. A mention alone cannot establish that the source answers the
-question. A synonym or translation can be missed. Omit the filter for
-ordinary semantic search.
+question. The filter does not translate Portuguese or resolve paraphrases.
+Omit it for ordinary semantic search.
 
 `examples/claude-code/recall-hooks.json` wires the full loop with one
 command, `sqlrecall-autohook` (an alias of `lorekite-autohook`), that runs the same on macOS, Linux and Windows:
