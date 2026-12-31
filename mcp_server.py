@@ -55,6 +55,10 @@ TOOL_SCHEMA = {
         "type": "object",
         "properties": {
             "query": {"type": "string"},
+            "require": {
+                "type": "string", "minLength": 1, "maxLength": 256,
+                "description": "Require one whole word in each chunk (letters, digits, underscores, ignoring case).",
+            },
             "top": {"type": "integer", "default": 5, "minimum": 1, "maximum": 20},
             "scope_types": {
                 "type": "array",
@@ -218,7 +222,7 @@ def _handoff_call(tool: str, args: dict) -> str:
         con.close()
 
 
-def _render(results: list[dict], query: str = "") -> str:
+def _render(results: list[dict], query: str = "", require: str | None = None) -> str:
     if not results:
         return "No matches."
     lines = []
@@ -231,7 +235,7 @@ def _render(results: list[dict], query: str = "") -> str:
         lines.append(
             f"#{r['rank']}  rrf={r['rrf']} cos={r['cos']} bm={r['bm25']}  [{tag}]  {r['path']}:{r['start_line']}-{r['end_line']}"
         )
-        snippet = retrieval.snippet(r["text"], query, 500).replace("\n", " ")
+        snippet = retrieval.snippet(r["text"], query, 500, require=require).replace("\n", " ")
         lines.append(f"  {snippet}")
     return "\n".join(lines)
 
@@ -322,6 +326,7 @@ def main() -> int:
                         },
                     )
                     continue
+                require = None
                 if tool == "search_knowledge":
                     # Cross-project knowledge/decisions surface.
                     # scope_repos=["all"] -> no repo filter AND no cwd auto-scoping
@@ -337,6 +342,9 @@ def main() -> int:
                         rerank=False,
                     )
                 elif tool == "rag_query":
+                    if "require" in args:
+                        require = args["require"]
+                        retrieval.required_word(require)
                     scope_types = args.get("scope_types") or None
                     scope_repos_raw = args.get("scope_repos") or None
                     if scope_repos_raw == ["all"]:
@@ -352,6 +360,7 @@ def main() -> int:
                         query=args.get("query", ""),
                         top=_clamp_top(args.get("top")),
                         scope_types=scope_types,
+                        require=require,
                         scope_repos=scope_repos,
                         cwd=cwd,
                         # No enable override in the tool schema. Honor legacy opt-outs.
@@ -363,7 +372,7 @@ def main() -> int:
                 _respond(
                     msg_id,
                     result={
-                        "content": [{"type": "text", "text": _render(results, args.get("query", ""))}],
+                        "content": [{"type": "text", "text": _render(results, args.get("query", ""), require)}],
                         "isError": False,
                     },
                 )

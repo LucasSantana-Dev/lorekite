@@ -144,15 +144,26 @@ class SentenceTransformer:
         request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                    "params": {"name": "rag_query", "arguments": {
                        "query": command, "scope_repos": ["harbor"], "top": 1, "rerank": False}}}
+        required = ("Como esvaziar?", *args[1:], "--require", "DRAIN")
+        assert command in run("query.py", *required, "--snippet", "80")
+        assert not json.loads(run("query.py", *required, "--scope-repo", "elsewhere", "--format", "json"))
+        assert not json.loads(run("query.py", *args, "--require", "draining", "--format", "json"))
         requests = [json.dumps(request)]
         request["id"] = 2
         request["params"]["arguments"]["query"] = short[0]
         requests.append(json.dumps(request))
+        for i, word in enumerate(("DRAIN", "draining", None), 3):
+            request["id"] = i
+            request["params"]["arguments"].update(query=required[0], require=word)
+            requests.append(json.dumps(request))
         response = subprocess.check_output([sys.executable, str(HERE / "mcp_server.py")],
                                            input="\n".join(requests) + "\n", cwd=tmp,
                                            env=env, text=True, timeout=30)
-        assert len(response.splitlines()) == 2
-        for line in response.splitlines():
+        lines = response.splitlines()
+        assert len(lines) == 5
+        assert json.loads(lines[3])["result"]["content"][0]["text"] == "No matches."
+        assert "error" in json.loads(lines[4])
+        for line in lines[:3]:
             rendered = json.loads(line)["result"]["content"][0]["text"]
             assert cite in rendered and command in rendered
         hits = query("code")

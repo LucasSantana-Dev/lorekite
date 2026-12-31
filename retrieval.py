@@ -227,7 +227,14 @@ def _phrase_pattern(phrase: str, *, exact_only: bool = False) -> re.Pattern:
     return re.compile(r"(?<![\w.-])" + re.escape(phrase) + r"(?![\w.-])")
 
 
-def snippet(text: str, query: str, limit: int, *, exact_only: bool = False) -> str:
+def required_word(value: str) -> re.Pattern:
+    if not isinstance(value, str) or not re.fullmatch(r"\w{1,256}", value):
+        raise ValueError("require expects one word (1-256 letters, digits or underscores)")
+    return re.compile(r"\b" + re.escape(value) + r"\b", re.IGNORECASE)
+
+
+def snippet(text: str, query: str, limit: int, *, exact_only: bool = False,
+            require: str | None = None) -> str:
     """Window within the cited chunk, budgeting both omission markers."""
     if len(text) <= limit:
         return text
@@ -235,7 +242,10 @@ def snippet(text: str, query: str, limit: int, *, exact_only: bool = False) -> s
         return "…" if limit == 1 else ""
     phrase = _literal(query)[0] or query.strip()
     exact = None
-    if phrase and len(phrase) <= 256:
+    if require is not None:
+        phrase = require
+        exact = required_word(require).search(text)
+    elif phrase and len(phrase) <= 256:
         exact = _phrase_pattern(phrase, exact_only=exact_only).search(text)
     # In automatically supplied context a shared word can surface a different
     # command. Keep the original prefix unless a literal needs a later window.
@@ -388,7 +398,9 @@ def search(
     scope_repos: list[str] | None = None,
     cwd: str | None = None,
     rerank: bool | None = None,
+    require: str | None = None,
 ) -> list[dict]:
+    word = required_word(require) if require is not None else None
     # transformers imports lazily below and does Path("src").resolve() at import
     # time, which raises ENOENT when the process cwd was deleted (pruned worktree).
     # Recover once here so every downstream relative-path use is safe.
@@ -418,7 +430,7 @@ def search(
     # Retry once on a fresh snapshot, then withhold unstable results.
     for _ in range(2):
         before = [_db_stamp(db) for db in dbs]
-        results = _search_layers(dbs, query, top, scope_types, scope_repos, rerank)
+        results = _search_layers(dbs, query, top, scope_types, scope_repos, rerank, word)
         if before == [_db_stamp(db) for db in dbs]:
             break
     else:
@@ -430,7 +442,7 @@ def search(
 
 def _search_layers(
     dbs: list[Path], query: str, top: int, scope_types: list[str] | None,
-    scope_repos: list[str] | None, rerank: bool | None,
+    scope_repos: list[str] | None, rerank: bool | None, word: re.Pattern | None = None,
 ) -> list[dict]:
     layers = [_load(db, scope_types, scope_repos) for db in dbs]
     if not any(layer[0] for layer in layers):
@@ -460,6 +472,13 @@ def _search_layers(
         bm_parts.append(layer_bm25.get_scores(q_tokens) if q_tokens else np.zeros(len(layer_meta)))
     cos = np.concatenate(emb_parts) @ qv
     bm_scores = np.concatenate(bm_parts)
+    if word is not None:
+        # Filter only scoped rows, before fusion windows and optional reranking.
+        keep = [i for i, row in enumerate(meta) if word.search(row["text"])]
+        if not keep:
+            return []
+        meta = [meta[i] for i in keep]
+        cos, bm_scores = cos[keep], bm_scores[keep]
     # Resolve exact ties with the other signal before truncating either list.
     # lexsort is stable, so complete ties retain the canonical layer order.
     hybrid = os.environ.get("RAG_HYBRID", "1").lower() in ("1", "on", "true")

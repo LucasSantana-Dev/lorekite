@@ -40,6 +40,7 @@ def rerank_policy(scope_types: list[str] | None, override: bool | None = None) -
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("query", help="natural-language question")
+    ap.add_argument("--require", help="only return chunks containing this whole word (case insensitive)")
     ap.add_argument("--top", type=int, default=5)
     ap.add_argument("--scope", default="", help="comma-separated source types")
     ap.add_argument(
@@ -61,6 +62,13 @@ def main() -> int:
     ap.add_argument("--fast", action="store_true", help="disable reranker for speed")
     args = ap.parse_args()
     rerank = None
+    if args.require is not None:
+        try:
+            retrieval.required_word(args.require)
+        except ValueError as exc:
+            ap.error(str(exc))
+        if not args.full and args.snippet < len(args.require) + 2:
+            ap.error("--snippet must fit --require and two omission marks")
     if args.rerank == "on":
         rerank = True
     elif args.rerank == "off" or args.fast:
@@ -81,6 +89,7 @@ def main() -> int:
         results = search(
             args.query,
             top=args.top,
+            require=args.require,
             scope_types=scope_types,
             scope_repos=scope_repos,
             cwd=cwd,
@@ -94,7 +103,7 @@ def main() -> int:
         for r in results:
             t = r.get("text", "")
             if len(t) > args.snippet:
-                r["text"] = retrieval.snippet(t, args.query, args.snippet)
+                r["text"] = retrieval.snippet(t, args.query, args.snippet, require=args.require)
 
     if args.format == "json":
         print(json.dumps(results, indent=2))
