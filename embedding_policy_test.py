@@ -16,6 +16,13 @@ STUB = """\
 import os
 
 def blocked():
+    if os.environ["TEST_MODEL_WINERROR"] == "429":
+        from types import SimpleNamespace
+        error = RuntimeError("private-url")
+        error.response = SimpleNamespace(status_code=429)
+        if os.environ["TEST_MODEL_STAGE"] == "import":
+            raise error
+        raise OSError("wrapped download failure") from error
     error = OSError("synthetic c10.dll loader failure")
     error.winerror = int(os.environ["TEST_MODEL_WINERROR"])
     raise error
@@ -91,7 +98,23 @@ def test_other_loader_error_not_mislabeled():
     assert "synthetic c10.dll loader failure" in json.loads(mcp.stdout)["error"]["message"]
 
 
+def test_model_rate_limit():
+    for stage in ("import", "constructor"):
+        build, query, mcp = exercise(stage, 429)
+        for cli in (build, query):
+            assert cli.returncode == 1 and not cli.stdout
+            assert "Traceback" not in cli.stderr
+        error = json.loads(mcp.stdout)["error"]
+        assert error["code"] == -32000
+        for message in (build.stderr, query.stderr, error["message"]):
+            assert "HTTP 429" in message and "Retry-After" in message
+            assert "HF_HUB_OFFLINE" in message and "RAG_MODEL" in message
+            assert "private-url" not in message
+
+
 if __name__ == "__main__":
+    test_model_rate_limit()
+    print("ok  direct and wrapped HTTP 429")
     test_policy_error()
     print("ok  policy import and constructor failure")
     test_other_loader_error_not_mislabeled()

@@ -57,12 +57,32 @@ Design choices that fell out of a year of measured iteration (see
 ## Quickstart
 
 Use Git and Python 3.10+ in a POSIX shell. Install the pinned LoreKite 1.2.0
-source in a fresh virtual environment and activate it in each new shell.
+source in a fresh virtual environment and activate it in each new shell. Choose one route.
+
+**Linux x86_64 CPU only** (tested on Debian 13 with uv and Python 3.12).
+Start in an empty directory. Install the CPU build first, then keep its
+local version pinned while resolving the rest from PyPI.
+
+```bash
+uv venv --python 3.12 .venv
+. .venv/bin/activate
+uv pip install --index https://download.pytorch.org/whl/cpu 'torch==2.16.0+cpu'
+uv pip install "git+https://github.com/LucasSantana-Dev/lorekite.git@3f93ea1fd6024c744f822de60944316261749014" 'sentence-transformers==5.7.0' 'torch==2.16.0+cpu'
+uv pip check
+python -c 'import torch; assert torch.version.cuda is None and torch.__version__.endswith("+cpu")'
+lorekite-build --help
+```
+
+For a checkout, substitute `-e .` for the Git URL in the second install
+from the repository root. These pins cover the runtime pair, not every
+transitive package.
+
+**Standard pip install** (e.g. macOS, may pull GPU dependencies on Linux)
 
 ```bash
 python3 -m venv "$HOME/.venvs/lorekite"
 . "$HOME/.venvs/lorekite/bin/activate"
-python -m pip install "git+https://github.com/LucasSantana-Dev/lorekite.git@57502440f4021218fd7cc15e2b2f4bdd6a197444"
+python -m pip install "git+https://github.com/LucasSantana-Dev/lorekite.git@3f93ea1fd6024c744f822de60944316261749014"
 lorekite-build --help
 ```
 
@@ -72,6 +92,33 @@ Installation and the first download of `intfloat/multilingual-e5-small`
 require network access. Use `--fast` to skip the optional reranker download.
 
 ```bash
+lorekite-build
+lorekite-query --fast "how do we handle retry timeouts"
+```
+
+### First use and offline cache
+
+The embedding loader may contact Hugging Face for metadata even when the
+weights exist. If the Hub returns HTTP 429, respect `Retry-After` and wait
+before retrying. The source diagnostic for a surfaced 429 postdates the
+Quickstart pin. It cannot recover missing files or identify errors whose
+HTTP status was discarded upstream.
+
+To stage E5 once while online in the activated environment, run the following.
+Skip this step if you already have the complete snapshot.
+
+```bash
+hf download intfloat/multilingual-e5-small --revision 614241f622f53c4eeff9890bdc4f31cfecc418b3 \
+  --include '*.json' 'model.safetensors' 'sentencepiece.bpe.model' 'README.md'
+```
+
+Keep the cache including its blobs, tokenizer, configuration and pooling
+files. Use the absolute snapshot directory printed above for build and query.
+Set the same variables in the MCP server environment before starting it.
+
+```bash
+export RAG_MODEL=/absolute/path/to/snapshot
+export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
 lorekite-build
 lorekite-query --fast "how do we handle retry timeouts"
 ```
