@@ -12,7 +12,7 @@ import numpy as np
 
 
 class RankingTies(unittest.TestCase):
-    def compare_orders(self, rows, query="quartz", hybrid=True, symbols=None):
+    def compare_orders(self, rows, query="quartz", hybrid=True, symbols=None, require=None):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             sources = root / "sources.yaml"
@@ -42,13 +42,36 @@ class RankingTies(unittest.TestCase):
                     with patch.object(retrieval, "query_dbs", return_value=[db]), \
                          patch.object(retrieval, "_get_model") as model:
                         model.return_value.encode.return_value = np.eye(1, retrieval.DIM, dtype=np.float32)
-                        hits = retrieval.search(query, scope_types=[scope], scope_repos=["all"], rerank=False)
+                        hits = retrieval.search(query, scope_types=[scope], scope_repos=["all"], rerank=False,
+                                                require=require)
                     return [(h["path"], h["rrf"], h["bm25"]) for h in hits]
 
                 forward = search("forward.sqlite", rows)
                 backward = search("backward.sqlite", reversed(rows))
                 self.assertEqual(forward, backward)
                 return forward
+    def test_required_term(self):
+        rows = [(str(i), "recover via PostBoxPlus", .95) for i in range(100)]
+        rows.append(("manual", "Guia do PostBox.", .1))
+        for hybrid in (True, False):
+            hits = self.compare_orders(rows, "Como recuperar?", hybrid, require="postbox")
+            self.assertEqual([h[0] for h in hits], ["manual"])
+            self.assertEqual(self.compare_orders(rows, hybrid=hybrid, require="absent"), [])
+
+    def test_required_snippet(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(sys.modules), \
+                patch.dict(os.environ, {"RAG_HOME": tmp}, clear=True):
+            for module in ("config", "retrieval"):
+                sys.modules.pop(module, None)
+            import retrieval
+            text = "ordinary " * 100 + "AÇÃO!" + " ordinary" * 100
+            window = retrieval.snippet(text, "ordinary", 32, require="ação")
+            self.assertIn("AÇÃO", window)
+            self.assertLessEqual(len(window), 32)
+            for invalid in ("", "a b", ".*", True, "a" * 257):
+                with self.assertRaises(ValueError):
+                    retrieval.search("ordinary", require=invalid)
+
     def test_literal_lookup(self):
         for query, literal in [
             ("forge reset --keep-keys", "forge reset --keep-keys"),

@@ -226,6 +226,17 @@ The two search tools are listed below. The three default handoff tools are cover
   (memory/standards/plans/handoffs/adrs; configurable via
   `RAG_KNOWLEDGE_SCOPE`). Never reranked, by measurement.
 
+For questions about a specific name, you can require a literal mention in
+every returned chunk. For example, run
+`lorekite-query --fast --require Redis "Como configurar o cache Redis?"`
+or pass `{"query":"Como configurar o cache Redis?", "require":"Redis"}` to
+`rag_query`. This opt-in filter scans scoped text before ranking and keeps
+the word visible in snippets. It accepts one case-insensitive whole word
+(1–256 letters, digits or underscores). It returns no hits if the word is
+absent. A mention alone cannot establish that the source answers the
+question. A synonym or translation can be missed. Omit the filter for
+ordinary semantic search.
+
 `examples/claude-code/recall-hooks.json` wires the full loop with one
 command, `sqlrecall-autohook` (an alias of `lorekite-autohook`), that runs the same on macOS, Linux and Windows:
 automatic recall on eligible prompts (`recall`, UserPromptSubmit), incremental reindex
