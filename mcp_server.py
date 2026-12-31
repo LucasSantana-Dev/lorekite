@@ -57,7 +57,7 @@ TOOL_SCHEMA = {
             "query": {"type": "string"},
             "require": {
                 "type": "string", "minLength": 1, "maxLength": 256,
-                "description": "Require one whole word in each chunk (letters, digits, underscores, case insensitive).",
+                "description": "Require one whole word in each chunk (letters, digits, underscores, ignoring case).",
             },
             "top": {"type": "integer", "default": 5, "minimum": 1, "maximum": 20},
             "scope_types": {
