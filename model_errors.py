@@ -1,17 +1,34 @@
-"""Diagnostics for policy-blocked embedding runtime loads."""
+"""Diagnostics for blocked embedding runtime loads."""
 
 from contextlib import contextmanager
 
 
 class EmbeddingPolicyError(RuntimeError):
-    """The OS refused to load a required embedding library."""
+    """An OS policy or remote rate limit blocked the embedding runtime."""
+
+
+def _rate_limited(error):
+    # Model loaders can wrap HTTP errors in OSError. Never parse or echo URLs.
+    seen = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        if getattr(getattr(error, "response", None), "status_code", None) == 429:
+            return True
+        error = error.__cause__ or (None if error.__suppress_context__ else error.__context__)
+    return False
 
 
 @contextmanager
 def explain_embedding_policy():
     try:
         yield
-    except OSError as exc:
+    except Exception as exc:
+        if _rate_limited(exc):
+            raise EmbeddingPolicyError(
+                "Model download rate limited (HTTP 429). Respect Retry-After and retry later. "
+                "If a complete snapshot is already available, set RAG_MODEL to its local "
+                "directory and HF_HUB_OFFLINE=1 before starting LoreKite."
+            ) from exc
         if getattr(exc, "winerror", None) != 4551:
             raise
         raise EmbeddingPolicyError(
